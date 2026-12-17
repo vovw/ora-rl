@@ -215,3 +215,8 @@ playground.env
 
 # exported sim scenes a real station's 3D view draws (playground tools/export_scenes.py)
 .real-scenes/
+
+# local Modal spend-limit ledger mirror (authoritative copy lives on ora-outputs volume)
+.modal_spend_ledger.json
+.modal_spend_ledger.json.lock
+.modal_spend_ledger.json.tmp*
