@@ -175,6 +175,18 @@ def score_masked_logprob(
     return log_probs[pos], fell_back
 
 
+def turn_logits_to_keep(turn: TurnRecord) -> int:
+    """Minimum tail logits length needed to score all policy tokens of `turn`.
+
+    When passed as `logits_to_keep` to `Qwen3_5ForConditionalGeneration`, this
+    skips `lm_head` projection across all vision/prompt observation tokens
+    (~1,200 tokens -> ~19 tokens), cutting peak VRAM and speeding up GRPO ~2x.
+    """
+    if any(turn.policy_token_mask):
+        return len(turn.generated_ids) + len(turn.forced_suffix_ids) + 1
+    return 1
+
+
 class ProtocolLogprobScorer:
     """Cached per-slot support tables for fast, exact protocol-masked logprobs."""
 
@@ -220,12 +232,20 @@ class ProtocolLogprobScorer:
             raise ValueError(f"Expected 2D or 3D logits, got shape {tuple(logits.shape)}")
 
         full_len = len(turn.input_ids) + len(turn.generated_ids) + len(turn.forced_suffix_ids)
-        if logits_2d.shape[0] != full_len:
-            raise ValueError(f"Logits seq_len ({logits_2d.shape[0]}) != turn full_input_ids len ({full_len})")
+        got_len = logits_2d.shape[0]
+        if got_len <= 0 or got_len > full_len:
+            raise ValueError(
+                f"Logits seq_len ({got_len}) must be in (0, {full_len}] for turn full_input_ids len {full_len}"
+            )
+        offset = full_len - got_len
 
         gen_start, _ = turn.generated_span()
-        if gen_start < 1 and turn.generated_ids:
-            raise ValueError("Turn must have at least 1 input token preceding generated_ids")
+        has_policy = any(turn.policy_token_mask)
+        if has_policy and (gen_start < 1 or (gen_start - 1) < offset):
+            raise ValueError(
+                f"Turn {turn.turn_idx}: logits tail slice (len={got_len}, offset={offset}) "
+                f"does not cover first policy logit index {gen_start - 1}"
+            )
 
         new_lps: list[torch.Tensor] = []
         old_lps: list[float] = []
@@ -258,7 +278,7 @@ class ProtocolLogprobScorer:
                     f"not in protocol support {decision.kind!r}"
                 )
 
-            logit_row = logits_2d[gen_start + j - 1]
+            logit_row = logits_2d[(gen_start + j - 1) - offset]
             lp, fb = score_masked_logprob(
                 logit_row,
                 support_t,
@@ -794,6 +814,7 @@ def forward_turn(
     image_token_id: int,
     past_key_values: Any,
     use_cache: bool = True,
+    logits_to_keep: int | None = None,
 ) -> tuple[torch.Tensor, Any]:
     """Run one causal turn forward pass with injected visual embeddings and exact MRoPE."""
     device = next(model.parameters()).device
@@ -820,6 +841,8 @@ def forward_turn(
         kwargs["attention_mask"] = torch.ones((1, past_len + seq_len), device=device, dtype=torch.long)
     if "cache_position" in params:
         kwargs["cache_position"] = torch.arange(past_len, past_len + seq_len, device=device, dtype=torch.long)
+    if "logits_to_keep" in params and logits_to_keep is not None and 0 < int(logits_to_keep) < seq_len:
+        kwargs["logits_to_keep"] = int(logits_to_keep)
 
     outputs = model(**kwargs)
     logits = outputs.logits if hasattr(outputs, "logits") else outputs[0]
@@ -932,6 +955,7 @@ def collect_episode_ref_logprobs(
                     image_token_id=episode.image_token_id,
                     past_key_values=cache,
                     use_cache=True,
+                    logits_to_keep=turn_logits_to_keep(turn),
                 )
                 ref_lp, _, _ = scorer.score_turn(logits, turn)
                 ref_per_turn.append(ref_lp.detach().cpu())
@@ -940,6 +964,8 @@ def collect_episode_ref_logprobs(
                 del logits
     finally:
         del cache
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
         if was_training:
             model.train()
     return ref_per_turn
@@ -1065,6 +1091,7 @@ def grpo_update_batch(
                         image_token_id=ep.image_token_id,
                         past_key_values=cache,
                         use_cache=True,
+                        logits_to_keep=turn_logits_to_keep(turn),
                     )
                     if has_policy_tokens:
                         new_lp, old_lp, fb = scorer.score_turn(logits, turn)
@@ -1108,6 +1135,8 @@ def grpo_update_batch(
                 )
 
             del cache
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
         grad_norm = torch.nn.utils.clip_grad_norm_(trainable_params, float(cfg.max_grad_norm))
         last_grad_norm = float(grad_norm.item()) if isinstance(grad_norm, torch.Tensor) else float(grad_norm)
@@ -1221,13 +1250,14 @@ def merge_and_export_bf16(
 # 7. Standalone CLI (invoked per iteration by `modal_dev/rl/train.py`)
 # ---------------------------------------------------------------------------
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run one on-policy GRPO + LoRA update step on Ora-BF16.")
+    parser = argparse.ArgumentParser(description="Run one on-policy GRPO + LoRA update step (or --merge-only) on Ora-BF16.")
     parser.add_argument("--base-checkpoint", type=Path, required=True, help="Base BF16 Ora checkpoint dir.")
-    parser.add_argument("--rollout-dir", type=Path, required=True, help="Directory with ep_*.pt rollout batch.")
-    parser.add_argument("--adapter-in", type=Path, default=None, help="Optional existing LoRA adapter dir to resume.")
+    parser.add_argument("--rollout-dir", type=Path, default=None, help="Directory with ep_*.pt rollout batch.")
+    parser.add_argument("--adapter-in", type=Path, default=None, help="Optional existing LoRA adapter dir to resume/merge.")
     parser.add_argument("--optimizer-in", type=Path, default=None, help="Optional optimizer.pt to resume AdamW state.")
-    parser.add_argument("--save-adapter-dir", type=Path, required=True, help="Where to save updated LoRA adapter.")
+    parser.add_argument("--save-adapter-dir", type=Path, default=None, help="Where to save updated LoRA adapter.")
     parser.add_argument("--merge-out-dir", type=Path, default=None, help="Optional dir to export merged BF16 ckpt.")
+    parser.add_argument("--merge-only", action="store_true", help="Merge --adapter-in into --base-checkpoint and export to --merge-out-dir without running GRPO.")
     parser.add_argument("--metrics-out", type=Path, default=None, help="Optional JSON path to write step metrics.")
     parser.add_argument("--lr", type=float, default=1e-5)
     parser.add_argument("--weight-decay", type=float, default=0.01)
@@ -1263,6 +1293,41 @@ def main(argv: Sequence[str] | None = None) -> None:
         lora_alpha=args.lora_alpha,
         lora_dropout=args.lora_dropout,
     )
+
+    if args.merge_only:
+        if args.adapter_in is None or args.merge_out_dir is None:
+            raise ValueError("--merge-only requires both --adapter-in and --merge-out-dir")
+        if not (args.adapter_in / "adapter_config.json").is_file():
+            raise FileNotFoundError(f"LoRA adapter_config.json not found in {args.adapter_in}")
+        t_merge = time.monotonic()
+        print(
+            f"[grpo] Merging LoRA adapter {args.adapter_in} into {args.base_checkpoint} -> {args.merge_out_dir} ...",
+            flush=True,
+        )
+        model = Qwen3_5ForConditionalGeneration.from_pretrained(
+            args.base_checkpoint,
+            dtype=torch.bfloat16,
+            device_map="cuda",
+        )
+        peft_model = wrap_model_with_lora(model, cfg, adapter_path=args.adapter_in)
+        merge_and_export_bf16(
+            peft_model,
+            args.base_checkpoint,
+            args.merge_out_dir,
+            use_symlinks=args.symlink_sidecars,
+        )
+        print(
+            f"[grpo] Merge-only complete -> {args.merge_out_dir} ({time.monotonic() - t_merge:.2f}s)",
+            flush=True,
+        )
+        del peft_model, model
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        return
+
+    if args.rollout_dir is None or args.save_adapter_dir is None:
+        raise ValueError("--rollout-dir and --save-adapter-dir are required unless --merge-only is set")
 
     episodes = load_rollout_batch(args.rollout_dir)
     if not episodes:

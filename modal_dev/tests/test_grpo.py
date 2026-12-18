@@ -1275,3 +1275,135 @@ def test_stop_on_success_tracker_sustained_streak_and_drain_preservation(monkeyp
     assert final["step"] == 4
     assert tracker.resolve_success(final, "success") is True
     assert tracker.resolve_success(final, "token_limit") is False
+
+
+def test_tail_sliced_logits_bit_identical_and_forward_turn_logits_to_keep():
+    """Verify `score_turn` matches full vs tail-sliced logits bit-identically and `forward_turn`
+    forwards `logits_to_keep` iff supported by the model signature.
+    """
+    proto = _make_protocol()
+    scorer = grpo.ProtocolLogprobScorer(proto)
+    ep = _make_episode(hidden_size=16, protocol=proto)
+
+    torch.manual_seed(99)
+    for turn in ep.turns:
+        full_len = len(turn.full_input_ids())
+        keep = grpo.turn_logits_to_keep(turn)
+        assert keep == len(turn.generated_ids) + len(turn.forced_suffix_ids) + 1
+        assert 0 < keep <= full_len
+
+        full_logits = torch.randn((1, full_len, proto.vocabulary_size), dtype=torch.float32)
+        tail_logits = full_logits[:, -keep:, :].contiguous()
+
+        lp_full, old_full, fb_full = scorer.score_turn(full_logits, turn)
+        lp_tail, old_tail, fb_tail = scorer.score_turn(tail_logits, turn)
+        torch.testing.assert_close(lp_tail, lp_full, atol=0.0, rtol=0.0)
+        torch.testing.assert_close(old_tail, old_full, atol=0.0, rtol=0.0)
+        assert fb_tail == fb_full == 0
+
+        # A slice too short to cover gen_start - 1 must fail loudly.
+        with pytest.raises(ValueError, match="does not cover"):
+            scorer.score_turn(full_logits[:, -(keep - 1) :, :], turn)
+
+    # All-masked turn requires only 1 tail logit.
+    t_no_policy = TurnRecord(
+        turn_idx=0,
+        kind="text",
+        evicted=False,
+        input_ids=[0, 5, 6],
+        position_ids=np.broadcast_to(np.arange(3, dtype=np.int64)[None, :], (3, 3)).copy(),
+        generated_ids=[1],
+        forced_suffix_ids=[3],
+        old_logprobs=[0.0],
+        policy_token_mask=[False],
+        visual_features=None,
+        sampling=_make_sampling(forced_route_token_id=1),
+    )
+    assert grpo.turn_logits_to_keep(t_no_policy) == 1
+
+    # Model WITH `logits_to_keep` in forward signature receives it and slices lm_head output.
+    class _WithLogitsToKeepLM(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.config = SimpleNamespace(model_type="qwen3_5", vocab_size=24, hidden_size=16)
+            self.embed = nn.Embedding(24, 16)
+            self.lm_head = nn.Linear(16, 24, bias=False)
+            self.seen_keep: list[int | None] = []
+
+        def get_input_embeddings(self) -> nn.Embedding:
+            return self.embed
+
+        def forward(
+            self,
+            inputs_embeds: torch.Tensor,
+            attention_mask: torch.Tensor | None = None,
+            position_ids: torch.Tensor | None = None,
+            past_key_values: Any = None,
+            use_cache: bool = True,
+            logits_to_keep: int | None = None,
+        ):
+            self.seen_keep.append(logits_to_keep)
+            h = inputs_embeds[:, -logits_to_keep:, :] if logits_to_keep is not None else inputs_embeds
+            return SimpleNamespace(logits=self.lm_head(h), past_key_values=past_key_values)
+
+    # Model WITHOUT `logits_to_keep` (strict signature, no **kwargs) must NOT receive it.
+    class _WithoutLogitsToKeepLM(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.config = SimpleNamespace(model_type="qwen3_5", vocab_size=24, hidden_size=16)
+            self.embed = nn.Embedding(24, 16)
+            self.lm_head = nn.Linear(16, 24, bias=False)
+
+        def get_input_embeddings(self) -> nn.Embedding:
+            return self.embed
+
+        def forward(
+            self,
+            inputs_embeds: torch.Tensor,
+            attention_mask: torch.Tensor | None = None,
+            position_ids: torch.Tensor | None = None,
+            past_key_values: Any = None,
+            use_cache: bool = True,
+        ):
+            return SimpleNamespace(logits=self.lm_head(inputs_embeds), past_key_values=past_key_values)
+
+    turn1 = ep.turns[1]
+    keep1 = grpo.turn_logits_to_keep(turn1)
+
+    m_with = _WithLogitsToKeepLM()
+    out_full, _ = grpo.forward_turn(m_with, turn1, image_token_id=ep.image_token_id, past_key_values=None)
+    out_sliced, _ = grpo.forward_turn(
+        m_with, turn1, image_token_id=ep.image_token_id, past_key_values=None, logits_to_keep=keep1
+    )
+    assert m_with.seen_keep == [None, keep1]
+    assert out_full.shape[1] == len(turn1.full_input_ids())
+    assert out_sliced.shape[1] == keep1
+    lp_a, _, _ = scorer.score_turn(out_full, turn1)
+    lp_b, _, _ = scorer.score_turn(out_sliced, turn1)
+    torch.testing.assert_close(lp_b, lp_a, atol=1e-6, rtol=1e-6)
+
+    m_without = _WithoutLogitsToKeepLM()
+    out_no_kw, _ = grpo.forward_turn(
+        m_without, turn1, image_token_id=ep.image_token_id, past_key_values=None, logits_to_keep=keep1
+    )
+    assert out_no_kw.shape[1] == len(turn1.full_input_ids())
+
+
+def test_grpo_cli_merge_only_args():
+    parsed = grpo._parse_args(
+        [
+            "--merge-only",
+            "--base-checkpoint",
+            "/vol/models/policy",
+            "--adapter-in",
+            "/vol/outputs/rl/run1/iter-0001/adapter",
+            "--merge-out-dir",
+            "/tmp/eval_merged_ckpt",
+        ]
+    )
+    assert parsed.merge_only is True
+    assert parsed.rollout_dir is None
+    assert parsed.save_adapter_dir is None
+    assert parsed.base_checkpoint == Path("/vol/models/policy")
+    assert parsed.adapter_in == Path("/vol/outputs/rl/run1/iter-0001/adapter")
+    assert parsed.merge_out_dir == Path("/tmp/eval_merged_ckpt")

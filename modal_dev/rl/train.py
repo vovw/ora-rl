@@ -199,19 +199,19 @@ def _merge_adapter_subprocess(
     env: dict[str, str],
 ) -> None:
     """Merge an existing saved LoRA adapter into BF16 checkpoint for `--resume`."""
-    code = (
-        "import torch; "
-        "from pathlib import Path; "
-        "from transformers import Qwen3_5ForConditionalGeneration; "
-        "from modal_dev.rl.grpo import GRPOConfig, wrap_model_with_lora, merge_and_export_bf16; "
-        f"base = Path({str(base_checkpoint)!r}); "
-        f"adapter = Path({str(adapter_dir)!r}); "
-        f"dst = Path({str(merge_out_dir)!r}); "
-        "m = Qwen3_5ForConditionalGeneration.from_pretrained(base, dtype=torch.bfloat16, device_map='cuda'); "
-        "pm = wrap_model_with_lora(m, GRPOConfig(), adapter_path=adapter); "
-        "merge_and_export_bf16(pm, base, dst, use_symlinks=False)"
-    )
-    _run_subprocess([rl_python, "-c", code], env=env, label="resume-merge")
+    cmd = [
+        rl_python,
+        "-m",
+        "modal_dev.rl.grpo",
+        "--merge-only",
+        "--base-checkpoint",
+        str(base_checkpoint),
+        "--adapter-in",
+        str(adapter_dir),
+        "--merge-out-dir",
+        str(merge_out_dir),
+    ]
+    _run_subprocess(cmd, env=env, label="resume-merge")
 
 
 def _commit_modal_outputs_best_effort() -> None:
@@ -251,6 +251,7 @@ def run_training_loop(
         **os.environ,
         "PYTHONPATH": f"{REPO_ROOT}:{os.environ.get('PYTHONPATH', '')}",
     }
+    child_env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
     # Optional W&B logging when WANDB_API_KEY is present.
     wandb_run = None

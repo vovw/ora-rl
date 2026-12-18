@@ -39,6 +39,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -527,6 +528,7 @@ def _run_eval_worker(
     seeds: str | None = None,
     precision: str = "fp8",
     checkpoint: str | None = None,
+    adapter: str | None = None,
     drafter: str = "none",
     num_stations: int = 2,
     max_clients: int = 4,
@@ -550,46 +552,80 @@ def _run_eval_worker(
         out_dir.mkdir(parents=True, exist_ok=True)
         log_dir = out_dir / "_logs"
 
+        merged_dir: Path | None = None
+        effective_checkpoint = checkpoint
+        effective_precision = precision
         t0 = time.monotonic()
-        with managed_sglang_and_stations(
-            precision=precision,
-            checkpoint=checkpoint,
-            drafter=drafter,
-            num_stations=num_stations,
-            max_clients=max_clients,
-            max_context_tokens=max_context_tokens,
-            log_dir=log_dir,
-        ) as svc:
-            station_spec = ",".join(str(p) for p in svc["station_ports"])
-            cmd = [
-                f"{OPT_ABC_SIM_VENV}/bin/python",
-                "-m",
-                "ora.playground.suite",
-                str(out_dir),
-                "--suite",
-                suite,
-                "--model",
-                str(svc["model_port"]),
-                "--stations",
-                station_spec,
-            ]
-            if tasks_regex:
-                cmd.extend(["--tasks", tasks_regex])
-            expanded_seeds = _expand_seeds_spec(seeds)
-            if expanded_seeds is not None:
-                cmd.extend(["--seeds", expanded_seeds])
-            if num_chunks is not None:
-                cmd.extend(["--num-chunks", str(num_chunks)])
-            if record:
-                cmd.extend(["--record", str(out_dir / "recordings")])
+        try:
+            if adapter:
+                base_ckpt = checkpoint or f"{MODELS_MOUNT}/policy"
+                merged_dir = Path("/tmp/eval_merged_ckpt")
+                merge_env = {
+                    **os.environ,
+                    "VIRTUAL_ENV": OPT_RL_VENV,
+                    "PATH": f"{OPT_RL_VENV}/bin:/usr/local/cuda/bin:{os.environ.get('PATH', '')}",
+                    "PYTHONPATH": f"{ws}:{OPT_ABC_RIGOR_DIR}:{os.environ.get('PYTHONPATH', '')}",
+                }
+                merge_env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+                merge_cmd = [
+                    f"{OPT_RL_VENV}/bin/python",
+                    "-m",
+                    "modal_dev.rl.grpo",
+                    "--merge-only",
+                    "--base-checkpoint",
+                    str(base_ckpt),
+                    "--adapter-in",
+                    str(adapter),
+                    "--merge-out-dir",
+                    str(merged_dir),
+                ]
+                print("Merging LoRA adapter for eval:", " ".join(merge_cmd), flush=True)
+                subprocess.run(merge_cmd, cwd=ws, env=merge_env, check=True)
+                effective_checkpoint = str(merged_dir)
+                effective_precision = "bf16"
 
-            print("Running suite:", " ".join(cmd), flush=True)
-            subprocess.run(
-                cmd,
-                cwd=ws,
-                env={**os.environ, "MUJOCO_GL": "egl", "PYTHONPATH": f"{ws}:{OPT_ABC_RIGOR_DIR}"},
-                check=True,
-            )
+            with managed_sglang_and_stations(
+                precision=effective_precision,
+                checkpoint=effective_checkpoint,
+                drafter=drafter,
+                num_stations=num_stations,
+                max_clients=max_clients,
+                max_context_tokens=max_context_tokens,
+                log_dir=log_dir,
+            ) as svc:
+                station_spec = ",".join(str(p) for p in svc["station_ports"])
+                cmd = [
+                    f"{OPT_ABC_SIM_VENV}/bin/python",
+                    "-m",
+                    "ora.playground.suite",
+                    str(out_dir),
+                    "--suite",
+                    suite,
+                    "--model",
+                    str(svc["model_port"]),
+                    "--stations",
+                    station_spec,
+                ]
+                if tasks_regex:
+                    cmd.extend(["--tasks", tasks_regex])
+                expanded_seeds = _expand_seeds_spec(seeds)
+                if expanded_seeds is not None:
+                    cmd.extend(["--seeds", expanded_seeds])
+                if num_chunks is not None:
+                    cmd.extend(["--num-chunks", str(num_chunks)])
+                if record:
+                    cmd.extend(["--record", str(out_dir / "recordings")])
+
+                print("Running suite:", " ".join(cmd), flush=True)
+                subprocess.run(
+                    cmd,
+                    cwd=ws,
+                    env={**os.environ, "MUJOCO_GL": "egl", "PYTHONPATH": f"{ws}:{OPT_ABC_RIGOR_DIR}"},
+                    check=True,
+                )
+        finally:
+            if merged_dir is not None and merged_dir.exists():
+                shutil.rmtree(merged_dir, ignore_errors=True)
 
         cache_vol.commit()
         outputs_vol.commit()
@@ -609,6 +645,7 @@ def eval_trial(
     seeds: str = "0",
     precision: str = "fp8",
     checkpoint: str = "",
+    adapter: str = "",
     drafter: str = "none",
     stations: int = 1,
     num_chunks: int = 0,
@@ -620,6 +657,7 @@ def eval_trial(
       modal run modal_dev/app.py::eval_trial --tasks '^put_plastic_bottles_in_bin$' --seeds 0
       modal run modal_dev/app.py::eval_trial --suite v1 --tasks '^reasoning_pnp_ctrl' --seeds 0 --precision bf16
       modal run modal_dev/app.py::eval_trial --checkpoint /vol/outputs/rl/run1/ckpt-100 --precision bf16 --seeds 0-4
+      modal run modal_dev/app.py::eval_trial --adapter /vol/outputs/rl/plates-hillclimb-v2/iter-0001/adapter --tasks '^load_plates_into_dish_rack$' --seeds 10-19
     """
     with local_budget_guard(
         "eval_trial",
@@ -636,6 +674,7 @@ def eval_trial(
             seeds=seeds or None,
             precision=precision,
             checkpoint=checkpoint or None,
+            adapter=adapter or None,
             drafter=drafter,
             num_stations=stations,
             max_clients=max(4, stations * 2),
@@ -1227,6 +1266,7 @@ def _run_train_grpo(
             "SGLANG_PYTHON": f"{OPT_SGLANG_VENV}/bin/python",
             "ABC_SIM_PYTHON": f"{OPT_ABC_SIM_VENV}/bin/python",
         }
+        run_env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
         print(f"[modal {DEFAULT_GPU} | train_grpo] $ {' '.join(cmd)}", flush=True)
         last_size = metrics_file.stat().st_size if metrics_file.is_file() else 0
