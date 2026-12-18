@@ -77,6 +77,9 @@ _PROGRESS_KEYS: tuple[str, ...] = (
     "stage_progress",
     "dense_reward",
     "shaped_reward",
+    "upright_reward",
+    "placement_reward",
+    "reward",
 )
 
 
@@ -284,24 +287,34 @@ class ProtocolLogprobScorer:
 # 2. Reward shaping, group advantage normalization, and GRPO + k3 KL loss
 # ---------------------------------------------------------------------------
 def extract_progress_bonus(episode: EpisodeTrajectory) -> float:
-    """Extract a bounded [0, 1] dense progress bonus from episode/step metrics, or 0.0."""
-    best = 0.0
+    """Extract a bounded [0, 1] dense progress bonus, preferring final episode metrics.
 
-    def _scan(mapping: dict[str, Any]) -> None:
-        nonlocal best
+    Returns 0.0 for episodes killed by `token_limit`. Otherwise checks final
+    `episode.metrics` first (preventing reward hacking by placing and dropping
+    objects), falling back to peak `turn.step_metrics` only when `episode.metrics`
+    contains none of `_PROGRESS_KEYS`.
+    """
+    if episode.termination_reason == "token_limit":
+        return 0.0
+
+    def _first_valid(mapping: dict[str, Any]) -> float | None:
         if not isinstance(mapping, dict):
-            return
+            return None
         for key in _PROGRESS_KEYS:
             val = mapping.get(key)
             if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val)):
-                clamped = max(0.0, min(1.0, float(val)))
-                if clamped > best:
-                    best = clamped
-                return
+                return max(0.0, min(1.0, float(val)))
+        return None
 
-    _scan(episode.metrics)
+    final_val = _first_valid(episode.metrics)
+    if final_val is not None:
+        return final_val
+
+    best = 0.0
     for turn in episode.turns:
-        _scan(turn.step_metrics)
+        step_val = _first_valid(turn.step_metrics)
+        if step_val is not None and step_val > best:
+            best = step_val
     return best
 
 

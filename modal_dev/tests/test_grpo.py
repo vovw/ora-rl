@@ -1118,3 +1118,160 @@ def test_merge_and_export_preserves_sidecars_and_ora_config_keys(tmp_path: Path)
     assert merged_cfg["ora_precision"] == "bf16"
     assert merged_cfg["ora_native_config"] == {"action_horizon": 30}
     assert merged_cfg["one_model_action_config"] == {"schema_version": 6}
+
+
+# ---------------------------------------------------------------------------
+# 7. Progress bonus, official SIM eval decode flags, & StopOnSuccessTracker
+# ---------------------------------------------------------------------------
+def test_extract_progress_bonus_prefers_final_metrics_and_handles_abc_reward_and_token_limit():
+    # 1. Final episode.metrics["reward"] (ABC per-plate progress) wins over higher transient step peak
+    #    (prevents reward hacking by placing and dropping objects).
+    ep = _make_episode(seed=0, rollout_idx=0, success=False)
+    ep.metrics = {"success": False, "reward": 0.67}
+    ep.turns[1].step_metrics = {"reward": 0.95}
+    ep.turns[2].step_metrics = {"reward": 0.67}
+    assert math.isclose(grpo.extract_progress_bonus(ep), 0.67, rel_tol=1e-6)
+    assert math.isclose(
+        grpo.compute_episode_reward(ep, reward_mode="shaped", progress_weight=0.1),
+        0.067,
+        rel_tol=1e-6,
+    )
+
+    # 2. upright_reward / placement_reward keys are recognized in priority order.
+    ep_up = _make_episode(seed=0, rollout_idx=1, success=False)
+    ep_up.metrics = {"upright_reward": 0.8, "reward": 0.2}
+    assert math.isclose(grpo.extract_progress_bonus(ep_up), 0.8, rel_tol=1e-6)
+
+    ep_pl = _make_episode(seed=0, rollout_idx=2, success=False)
+    ep_pl.metrics = {"placement_reward": 0.75}
+    assert math.isclose(grpo.extract_progress_bonus(ep_pl), 0.75, rel_tol=1e-6)
+
+    # 3. Episodes killed by token_limit always get 0.0 progress bonus.
+    ep_tok = _make_episode(seed=0, rollout_idx=3, success=False)
+    ep_tok.termination_reason = "token_limit"
+    ep_tok.metrics = {"success": False, "reward": 0.75}
+    assert grpo.extract_progress_bonus(ep_tok) == 0.0
+
+    # 4. Fallback to peak turn.step_metrics ONLY when episode.metrics has no progress key.
+    ep_fb = _make_episode(seed=0, rollout_idx=4, success=False)
+    ep_fb.metrics = {"success": False}
+    ep_fb.turns[1].step_metrics = {"reward": 0.5}
+    ep_fb.turns[2].step_metrics = {"reward": 0.25}
+    assert math.isclose(grpo.extract_progress_bonus(ep_fb), 0.5, rel_tol=1e-6)
+
+
+def test_train_eval_command_uses_official_sim_decode_and_no_stop_on_success(tmp_path: Path, monkeypatch):
+    import importlib
+    from types import ModuleType
+
+    for dep in ("msgpack", "websockets", "PIL", "PIL.Image"):
+        if dep not in sys.modules:
+            try:
+                importlib.import_module(dep)
+            except ImportError:
+                monkeypatch.setitem(sys.modules, dep, ModuleType(dep))
+
+    from modal_dev.rl import rollout, train
+
+    args = train.build_parser().parse_args(["--run-name", "plates-test"])
+    assert args.max_context_tokens == 65536
+    assert math.isclose(args.mem_fraction, 0.78, rel_tol=1e-6)
+    assert args.success_hold_chunks == 5
+    assert math.isclose(args.eval_action_temperature, 0.05, rel_tol=1e-6)
+    assert args.eval_action_top_k == 25
+    assert args.eval_text_temperature == 0.0
+    assert args.eval_text_top_k == 10
+    assert args.eval_route_temperature == 0.0
+    assert args.eval_route_top_k == -1
+
+    # Even when training has stop_on_success=True, periodic eval MUST pass --no-stop-on-success
+    # and official ora/playground/presets.py SIM decode parameters.
+    assert args.stop_on_success is True
+    eval_cmd = train._build_eval_rollout_cmd(
+        args,
+        sglang_python="/opt/ora-build/envs/sglang/.venv/bin/python",
+        checkpoint=tmp_path / "ckpt",
+        tasks=["load_plates_into_dish_rack"],
+        eval_seeds="10-19",
+        eval_dir=tmp_path / "eval_out",
+        iteration=2,
+    )
+    assert "--no-stop-on-success" in eval_cmd
+    parsed_eval = rollout.build_arg_parser().parse_args(eval_cmd[3:])
+    assert parsed_eval.stop_on_success is False
+    assert math.isclose(parsed_eval.action_temperature, 0.05, rel_tol=1e-6)
+    assert parsed_eval.action_top_k == 25
+    assert parsed_eval.text_temperature == 0.0
+    assert parsed_eval.text_top_k == 10
+    assert parsed_eval.route_temperature == 0.0
+    assert parsed_eval.route_top_k == -1
+    assert parsed_eval.max_context_tokens == 65536
+    assert math.isclose(parsed_eval.mem_fraction, 0.78, rel_tol=1e-6)
+
+    # Training rollout command forwards --success-hold-chunks and raised defaults cleanly.
+    train_cmd = train._build_rollout_cmd(
+        sglang_python="/opt/ora-build/envs/sglang/.venv/bin/python",
+        checkpoint=tmp_path / "ckpt",
+        tasks=["load_plates_into_dish_rack"],
+        seeds="0,1",
+        group_size=4,
+        num_stations=4,
+        max_chunks=250,
+        out_dir=tmp_path / "train_out",
+        action_temperature=args.action_temperature,
+        action_top_k=args.action_top_k,
+        text_temperature=args.text_temperature,
+        text_top_k=args.text_top_k,
+        route_temperature=args.route_temperature,
+        route_top_k=args.route_top_k,
+        max_context_tokens=args.max_context_tokens,
+        max_text_tokens=args.max_text_tokens,
+        mem_fraction=args.mem_fraction,
+        force_opening_reasoning=args.force_opening_reasoning,
+        stop_on_success=args.stop_on_success,
+        seed_offset=0,
+        success_hold_chunks=args.success_hold_chunks,
+    )
+    parsed_train = rollout.build_arg_parser().parse_args(train_cmd[3:])
+    assert parsed_train.stop_on_success is True
+    assert parsed_train.success_hold_chunks == 5
+    assert parsed_train.max_context_tokens == 65536
+    assert math.isclose(parsed_train.mem_fraction, 0.78, rel_tol=1e-6)
+
+
+def test_stop_on_success_tracker_sustained_streak_and_drain_preservation(monkeypatch):
+    import importlib
+    from types import ModuleType
+
+    for dep in ("msgpack", "websockets", "PIL", "PIL.Image"):
+        if dep not in sys.modules:
+            try:
+                importlib.import_module(dep)
+            except ImportError:
+                monkeypatch.setitem(sys.modules, dep, ModuleType(dep))
+
+    from modal_dev.rl.rollout import StopOnSuccessTracker
+
+    tracker = StopOnSuccessTracker(enabled=True, hold_chunks=5)
+    # 4 consecutive True then 1 False resets streak and does NOT trigger.
+    for _ in range(4):
+        assert tracker.observe({"success": True, "reward": 1.0}) is False
+    assert tracker.observe({"success": False, "reward": 0.75}) is False
+    assert tracker.streak == 0
+    assert tracker.triggered is False
+
+    # 5 consecutive True chunks triggers on the 5th chunk and snapshots success_metrics.
+    for i in range(4):
+        assert tracker.observe({"success": True, "reward": 1.0, "step": i}) is False
+    assert tracker.observe({"success": True, "reward": 1.0, "step": 4}) is True
+    assert tracker.triggered is True
+
+    # Trailing already-pipelined drain chunk flips success=False: snapshot MUST NOT be overwritten!
+    trailing = {"success": False, "reward": 0.5, "step": 5}
+    assert tracker.observe(trailing) is False
+    final = tracker.resolve_final_metrics(trailing)
+    assert final["success"] is True
+    assert final["reward"] == 1.0
+    assert final["step"] == 4
+    assert tracker.resolve_success(final, "success") is True
+    assert tracker.resolve_success(final, "token_limit") is False

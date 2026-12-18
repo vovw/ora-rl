@@ -661,6 +661,47 @@ class StationPool:
 
 
 # ---------------------------------------------------------------------------
+# Sustained stop-on-success tracker (prevents transient triggers & drain overwrites)
+# ---------------------------------------------------------------------------
+@dataclass
+class StopOnSuccessTracker:
+    """Require sustained `success=True` across consecutive chunks and preserve snapshot across drain."""
+
+    enabled: bool = False
+    hold_chunks: int = 5
+    streak: int = 0
+    triggered: bool = False
+    success_metrics: dict[str, Any] | None = None
+
+    def __post_init__(self) -> None:
+        self.hold_chunks = max(1, int(self.hold_chunks))
+
+    def observe(self, clean_metrics: dict[str, Any]) -> bool:
+        """Record one executed chunk's metrics. Returns True on the exact chunk that triggers drain."""
+        if not self.enabled or self.triggered:
+            return False
+        if bool(clean_metrics.get("success")):
+            self.streak += 1
+            if self.streak >= self.hold_chunks:
+                self.triggered = True
+                self.success_metrics = dict(clean_metrics)
+                return True
+        else:
+            self.streak = 0
+        return False
+
+    def resolve_final_metrics(self, latest_metrics: dict[str, Any]) -> dict[str, Any]:
+        """Keep the snapshotted success metrics when triggered; ignore trailing drained chunks."""
+        if self.triggered and self.success_metrics is not None:
+            return dict(self.success_metrics)
+        return dict(latest_metrics)
+
+    def resolve_success(self, final_metrics: dict[str, Any], termination_reason: str) -> bool:
+        """Compute final episode success without allowing drained chunks to clear a triggered stop."""
+        return (self.triggered or bool(final_metrics.get("success"))) and termination_reason != "token_limit"
+
+
+# ---------------------------------------------------------------------------
 # Single-episode on-policy rollout over WebSocket station + in-process SGLang
 # ---------------------------------------------------------------------------
 async def run_episode(
@@ -678,6 +719,7 @@ async def run_episode(
     max_context_tokens: int,
     max_text_tokens: int,
     stop_on_success: bool = False,
+    success_hold_chunks: int = 5,
     max_reasoning_per_chunk: int = 4,
     request_timeout: float = 180.0,
     prepare_lock: asyncio.Lock | None = None,
@@ -704,6 +746,7 @@ async def run_episode(
     termination_reason = "chunk_budget"
     chunks_done = 0
     prompt = ""
+    stop_tracker = StopOnSuccessTracker(enabled=stop_on_success, hold_chunks=success_hold_chunks)
 
     try:
         async with websockets.connect(
@@ -820,13 +863,15 @@ async def run_episode(
                     chunks_done += 1
                     m = msg.get("metrics") or msg.get("exec_metrics") or {}
                     clean_m = {k: v for k, v in m.items() if not isinstance(v, (list, dict))}
-                    final_metrics = clean_m
+                    if not stop_tracker.triggered:
+                        final_metrics = clean_m
                     rec = action_turns_by_pilot_id.get(str(msg["id"]))
                     if rec is not None:
                         rec.step_metrics = dict(clean_m)
-                    if stop_on_success and bool(clean_m.get("success")) and not draining:
+                    if not draining and stop_tracker.observe(clean_m):
                         termination_reason = "success"
                         draining = True
+                        final_metrics = stop_tracker.resolve_final_metrics(clean_m)
                         await st.send(msgpack.packb({"type": "drain", "id": "drain"}))
 
             if not final_metrics:
@@ -836,7 +881,8 @@ async def run_episode(
     finally:
         await session.close()
 
-    success = bool(final_metrics.get("success")) and termination_reason != "token_limit"
+    final_metrics = stop_tracker.resolve_final_metrics(final_metrics)
+    success = stop_tracker.resolve_success(final_metrics, termination_reason)
     reward = 1.0 if success else 0.0
     elapsed = time.monotonic() - t_start
 
@@ -1032,6 +1078,7 @@ def collect_rollout_batch(args: argparse.Namespace) -> dict[str, Any]:
                             max_context_tokens=args.max_context_tokens,
                             max_text_tokens=args.max_text_tokens,
                             stop_on_success=args.stop_on_success,
+                            success_hold_chunks=getattr(args, "success_hold_chunks", 5),
                             prepare_lock=prepare_lock,
                         )
                         ep_path = out_dir / f"ep_{job['ep_idx']:04d}.pt"
@@ -1212,11 +1259,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--stop-on-success",
         action=argparse.BooleanOptionalAction,
         default=False,
-        help="Drain and end episode early as soon as simulator reports success=True.",
+        help="Drain and end episode early once simulator sustains success=True for --success-hold-chunks chunks.",
     )
-    parser.add_argument("--max-context-tokens", type=int, default=16384, help="Per-session resident attention context.")
+    parser.add_argument(
+        "--success-hold-chunks",
+        type=int,
+        default=5,
+        help="Consecutive chunks with success=True required before --stop-on-success triggers drain.",
+    )
+    parser.add_argument("--max-context-tokens", type=int, default=65536, help="Per-session resident attention context.")
     parser.add_argument("--max-text-tokens", type=int, default=512, help="Max generated tokens per reasoning turn.")
-    parser.add_argument("--mem-fraction", type=float, default=0.72, help="SGLang mem_fraction_static.")
+    parser.add_argument("--mem-fraction", type=float, default=0.78, help="SGLang mem_fraction_static.")
     parser.add_argument("--chunked-prefill", type=int, default=16384, help="SGLang chunked_prefill_size.")
     parser.add_argument("--station-base-port", type=int, default=8850, help="Starting loopback port for station servers.")
     parser.add_argument("--gpu-index", type=int, default=0, help="GPU index for SGLang & EGL stations.")

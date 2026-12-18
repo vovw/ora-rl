@@ -1136,6 +1136,9 @@ def _run_train_grpo(
     stop_on_success: bool,
     force_opening_reasoning: bool,
     base_checkpoint: str,
+    max_context_tokens: int = 65536,
+    mem_fraction: float = 0.78,
+    success_hold_chunks: int = 5,
     budget_run_id: str | None = None,
     budget_timeout_seconds: int = TRAIN_GRPO_TIMEOUT_S,
 ) -> dict:
@@ -1202,6 +1205,12 @@ def _run_train_grpo(
             str(route_temperature),
             "--eval-every",
             str(eval_every),
+            "--max-context-tokens",
+            str(max_context_tokens),
+            "--mem-fraction",
+            str(mem_fraction),
+            "--success-hold-chunks",
+            str(success_hold_chunks),
             "--force-opening-reasoning" if force_opening_reasoning else "--no-force-opening-reasoning",
             "--stop-on-success" if stop_on_success else "--no-stop-on-success",
         ]
@@ -1286,6 +1295,9 @@ def train_grpo(
     stop_on_success: bool = True,
     force_opening_reasoning: bool = True,
     base_checkpoint: str = "/vol/models/policy",
+    max_context_tokens: int = 65536,
+    mem_fraction: float = 0.78,
+    success_hold_chunks: int = 5,
     max_hours: float = 6.0,
 ) -> None:
     """Run iterative on-policy GRPO + LoRA RL training on Modal H100 under the $50 spend guardrail.
@@ -1334,6 +1346,9 @@ def train_grpo(
             stop_on_success=stop_on_success,
             force_opening_reasoning=force_opening_reasoning,
             base_checkpoint=base_checkpoint,
+            max_context_tokens=max_context_tokens,
+            mem_fraction=mem_fraction,
+            success_hold_chunks=success_hold_chunks,
             budget_run_id=plan.run_id,
             budget_timeout_seconds=plan.timeout_seconds,
         )

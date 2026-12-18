@@ -104,6 +104,7 @@ def _build_rollout_cmd(
     force_opening_reasoning: bool,
     stop_on_success: bool,
     seed_offset: int,
+    success_hold_chunks: int | None = None,
 ) -> list[str]:
     task_list = resolve_tasks(tasks) if isinstance(tasks, str) else list(dict.fromkeys(t.strip() for t in tasks if t.strip()))
     if not task_list:
@@ -147,9 +148,46 @@ def _build_rollout_cmd(
         "--seed-offset",
         str(seed_offset),
     ]
+    if success_hold_chunks is not None:
+        cmd.extend(["--success-hold-chunks", str(success_hold_chunks)])
     cmd.append("--force-opening-reasoning" if force_opening_reasoning else "--no-force-opening-reasoning")
     cmd.append("--stop-on-success" if stop_on_success else "--no-stop-on-success")
     return cmd
+
+
+def _build_eval_rollout_cmd(
+    args: argparse.Namespace,
+    *,
+    sglang_python: str,
+    checkpoint: Path,
+    tasks: Sequence[str],
+    eval_seeds: str,
+    eval_dir: Path,
+    iteration: int,
+) -> list[str]:
+    """Build periodic evaluation rollout command matching official `ora/playground/presets.py` SIM decode."""
+    return _build_rollout_cmd(
+        sglang_python=sglang_python,
+        checkpoint=checkpoint,
+        tasks=tasks,
+        seeds=eval_seeds,
+        group_size=1,
+        num_stations=args.num_stations,
+        max_chunks=args.max_chunks,
+        out_dir=eval_dir,
+        action_temperature=args.eval_action_temperature,
+        action_top_k=args.eval_action_top_k,
+        text_temperature=args.eval_text_temperature,
+        text_top_k=args.eval_text_top_k,
+        route_temperature=args.eval_route_temperature,
+        route_top_k=args.eval_route_top_k,
+        max_context_tokens=args.max_context_tokens,
+        max_text_tokens=args.max_text_tokens,
+        mem_fraction=args.mem_fraction,
+        force_opening_reasoning=args.force_opening_reasoning,
+        stop_on_success=False,
+        seed_offset=900_000_000 + iteration * 10_000_000,
+    )
 
 
 def _merge_adapter_subprocess(
@@ -292,6 +330,7 @@ def run_training_loop(
                 force_opening_reasoning=args.force_opening_reasoning,
                 stop_on_success=args.stop_on_success,
                 seed_offset=it * 10_000_000,
+                success_hold_chunks=args.success_hold_chunks,
             )
             rollout_wall_s = _run_subprocess(rollout_cmd, env=child_env, label=f"{iter_tag}:rollout")
 
@@ -377,27 +416,14 @@ def run_training_loop(
                     shutil.rmtree(eval_dir)
                 eval_dir.mkdir(parents=True, exist_ok=True)
                 eval_seeds = args.eval_seeds or args.seeds
-                eval_cmd = _build_rollout_cmd(
+                eval_cmd = _build_eval_rollout_cmd(
+                    args,
                     sglang_python=sglang_python,
                     checkpoint=active_ckpt,
                     tasks=task_list,
-                    seeds=eval_seeds,
-                    group_size=1,
-                    num_stations=args.num_stations,
-                    max_chunks=args.max_chunks,
-                    out_dir=eval_dir,
-                    action_temperature=0.0,
-                    action_top_k=-1,
-                    text_temperature=0.0,
-                    text_top_k=-1,
-                    route_temperature=0.0,
-                    route_top_k=-1,
-                    max_context_tokens=args.max_context_tokens,
-                    max_text_tokens=args.max_text_tokens,
-                    mem_fraction=args.mem_fraction,
-                    force_opening_reasoning=args.force_opening_reasoning,
-                    stop_on_success=args.stop_on_success,
-                    seed_offset=900_000_000 + it * 10_000_000,
+                    eval_seeds=eval_seeds,
+                    eval_dir=eval_dir,
+                    iteration=it,
                 )
                 eval_wall_s = _run_subprocess(eval_cmd, env=child_env, label=f"{iter_tag}:eval")
                 eval_src = eval_dir / "batch_summary.json"
@@ -507,15 +533,28 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--text-top-k", type=int, default=-1)
     parser.add_argument("--route-temperature", type=float, default=0.6)
     parser.add_argument("--route-top-k", type=int, default=-1)
-    parser.add_argument("--max-context-tokens", type=int, default=16384)
+    parser.add_argument("--max-context-tokens", type=int, default=65536)
     parser.add_argument("--max-text-tokens", type=int, default=512)
-    parser.add_argument("--mem-fraction", type=float, default=0.72)
+    parser.add_argument("--mem-fraction", type=float, default=0.78)
     parser.add_argument(
         "--force-opening-reasoning",
         action=argparse.BooleanOptionalAction,
         default=True,
     )
     parser.add_argument("--stop-on-success", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument(
+        "--success-hold-chunks",
+        type=int,
+        default=5,
+        help="Consecutive success=True chunks required before --stop-on-success triggers.",
+    )
+    # Periodic eval decode defaults (matching official ora/playground/presets.py SIM)
+    parser.add_argument("--eval-action-temperature", type=float, default=0.05)
+    parser.add_argument("--eval-action-top-k", type=int, default=25)
+    parser.add_argument("--eval-text-temperature", type=float, default=0.0)
+    parser.add_argument("--eval-text-top-k", type=int, default=10)
+    parser.add_argument("--eval-route-temperature", type=float, default=0.0)
+    parser.add_argument("--eval-route-top-k", type=int, default=-1)
     # GRPO + LoRA hyperparameters
     parser.add_argument("--lr", type=float, default=1e-5)
     parser.add_argument("--weight-decay", type=float, default=0.01)
