@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SpongeRL · Start review</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:20px;max-width:1560px;background:#101619;color:#eff6f5;font:15px/1.45 system-ui}header,nav,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}h1{font-size:24px;margin:0 auto 0 0}a{color:#77e9cb}p,small{color:#acc1c6}main{display:grid;grid-template-columns: 2.5fr 1fr;gap:18px}button,select{font:inherit;background:#202c32;border:1px solid #39454d;color:inherit;border-radius:7px;padding:7px 11px;cursor:pointer}button:hover,select:hover{border-color:white}button.active{background:#ffda75;color:#161914}figure{position:relative;margin:12px 0;aspect-ratio:16/9;background:black}img,svg{display:block;width:100%}svg{position:absolute;inset:0;pointer-events:none}#grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;max-height:72vh;overflow:auto;margin-top:12px}#grid button{padding:3px;font-size:13px}#grid img{border-radius:4px;margin-bottom:3px}label{cursor:pointer}input{accent-color:#ffda75}footer a{margin-left:auto}#status{margin-right:auto}select{max-width:100%}aside{min-width:0}@media(max-width:920px){main{display:block}#grid{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}body{padding:10px}}
+</style>
+<header><h1>SpongeRL &nbsp; / &nbsp; 100 starting scenes</h1><a href="/">Rollouts</a><a href="coordinates.csv">Coordinates CSV</a><a href="starts.zip">Download all views</a></header>
+<p>MuJoCo · Two balls per side · Fixed box angle · <span id="description">Ora top camera</span></p>
+<main><section>
+<nav id="tabs"><button data-view="full">Full top</button><button data-view="top">Ora crop</button><button data-view="left">Left wrist</button><button data-view="right">Right wrist</button><button data-view="real">Real start 1</button></nav>
+<figure><img id="photo" alt="Selected camera"><svg id="overlay"></svg></figure>
+<footer><button id="prev" aria-label="Previous scene">←</button><button id="next" aria-label="Next scene">→</button><strong id="status">Loading…</strong><label><input id="marks" type="checkbox"> Show regions</label><a id="raw" target="_blank">Open image</a></footer>
+<p><span style="color:#65caff">Left balls</span> · <span style="color:#ed9aff">Right balls</span> · <span style="color:#4ff8bd">Box base</span> · <span style="color:#ffda75">Dashed yellow = Ora crop</span></p>
+<small>White dots show ball centers. The white outline follows the box base. Raised walls and ball edges can extend beyond the marked regions. Use ← and → to step through scenes.</small>
+</section><aside><nav><select id="filter"><option value="all">All scenes</option></select><strong id="count"></strong></nav><div id="grid"></div></aside></main>
+<script>
+const $=id=>document.getElementById(id);
+async function init(){
+ const {marks,scenes}=/*SCENE_DATA*/null;
+ let view='top',list=scenes,s=scenes[Number(location.hash.slice(1))-1]||scenes[0];
+ const url=(r,v)=>v==='real'?'/'+marks.image:'scene-'+String(r.scene).padStart(3,'0')+'/'+v+'.jpg';
+ const colors={left:'#65caff',right:'#ed9aff',box:'#4ff8bd'};
+ const label=r=>r.group==='original'?r.crop_centers+'/4 centers in crop':'4/4 fully in view';
+ if(scenes.some(r=>r.group==='original')){
+  $('description').textContent='1–50 fully in view · 51–100 original starts with a center outside the crop';
+  $('filter').add(new Option('All four fully in view','full'));
+  $('filter').add(new Option('Original starts','original'));
+ }
+ function draw(){
+  $('photo').src=$('raw').href=url(s,view);
+  $('status').textContent=view==='real'?'Hardware · Episode 1':'Scene '+s.scene+' · Seed '+s.seed+' · '+label(s);
+  const svg=$('overlay'), wrist=['left','right'].includes(view);
+  $('marks').disabled=wrist;
+  svg.setAttribute('viewBox',view==='top'?'160 180 960 540':'0 0 1280 720');
+  svg.innerHTML=wrist||!$('marks').checked?'':marks.regions.map(r=>'<polygon points="'+r.points.join(' ')+'" stroke="'+colors[r.kind]+'" stroke-width="3" fill="'+colors[r.kind]+'" fill-opacity=".08"/>').join('')+
+   '<rect x="160" y="180" width="960" height="540" fill="none" stroke="#ffda75" stroke-dasharray="10 6" stroke-width="3"/>'+
+   (view==='real'?'':'<polygon points="'+s.footprint.join(' ')+'" stroke="white" stroke-width="2" fill="none"/>'+s.pixels.map(([x,y])=>'<circle cx="'+x+'" cy="'+y+'" r="5" stroke="black" fill="white"/>').join(''));
+  for(const b of $('tabs').children)b.classList.toggle('active',b.dataset.view===view);
+  for(const b of $('grid').children)b.classList.toggle('active',Number(b.value)===s.scene);
+  history.replaceState(null,'','#'+s.scene);
+ }
+ function select(r){s=r;if(view==='real')view='top';draw()}
+ function filter(){
+  const f=$('filter').value;
+  list=scenes.filter(r=>f==='all'||r.group===f);
+  $('count').textContent=list.length+' / '+scenes.length;
+  $('grid').replaceChildren(...list.map(r=>{
+   const b=document.createElement('button');b.value=r.scene;
+   b.innerHTML='<img loading="lazy" style="aspect-ratio:16/9" src="'+url(r,'thumb')+'" alt="">#'+r.scene+' · '+label(r);
+   b.onclick=()=>select(r);return b;
+  }));
+  select(f==="all"?s:list[0]);reveal()
+ }
+ function reveal(){const g=$('grid'),b=g.querySelector('.active');if(b)g.scrollTop+=b.getBoundingClientRect().top-g.getBoundingClientRect().top-g.clientHeight/2+b.offsetHeight/2}
+ function step(n){select(list[(list.indexOf(s)+n+list.length)%list.length]);reveal()}
+ $('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
+ $('filter').onchange=filter;$('marks').onchange=draw;
+ for(const b of $('tabs').children)b.onclick=()=>{view=b.dataset.view;draw()};
+ document.onkeydown=e=>{if(e.target.tagName!=='SELECT'&&['ArrowLeft','ArrowRight'].includes(e.key))step(e.key==='ArrowLeft'?-1:1)};
+ filter();
+}
+init().catch(e=>$('status').textContent=e.message);
+</script></html>

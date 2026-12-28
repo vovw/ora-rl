@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Real to sim · YAM</title>
+<style>
+body{background:#101518;color:#edf3ef;font:16px system-ui;margin:5vw}b{color:#88dfbb;letter-spacing:.15em}h1{font-size:clamp(28px,4vw,54px);margin:.3em 0}p{color:#adc0c6}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:18px;margin-top:30px}article{background:#1c2529;padding:16px;border-radius:14px}h2{font-size:18px;margin:0 0 12px}div{position:relative}img{display:block;width:100%}img+img{position:absolute;inset:0;height:100%;object-fit:contain}input{accent-color:#88dfbb;max-width:100%;vertical-align:middle}input[type=file]{margin-top:15px}small{display:block;color:#ffce8b;margin-top:8px}
+</style>
+<b>YAM / REAL TO SIM</b><h1>Four bottles and a box</h1>
+<p>Choose a matching real frame under each view. Photos stay in this browser. Align the camera crop before comparing edges.</p>
+<label>Real photo opacity <input type="range" min="0" max="100" value="50"> <output>50%</output></label>
+<main></main>
+<script>
+const slider=document.querySelector('input'),main=document.querySelector('main')
+for(const [key,label] of [['top','Top'],['left','Left wrist'],['right','Right wrist']]){
+ const card=document.createElement('article')
+ card.innerHTML='<h2>'+label+'</h2><div><img alt="Simulated '+label+'" src="'+key+'.jpg"></div><input aria-label="Real '+label+'" type="file" accept="image/*"><small></small>'
+ main.append(card)
+ card.querySelector('input').onchange=e=>{
+ const div=card.querySelector('div'),msg=card.querySelector('small')
+ div.querySelector('img+img')?.remove();msg.textContent=''
+ const f=e.target.files[0];if(!f)return
+ const img=new Image();img.alt='Real '+label;img.style.opacity=slider.value/100
+ img.onload=()=>{URL.revokeObjectURL(img.src);if(img.naturalWidth*3!==img.naturalHeight*4)msg.textContent='Aspect ratio differs from 4:3. Showing full frame with margins.'}
+ img.src=URL.createObjectURL(f);div.append(img)
+ }
+}
+slider.oninput=()=>{document.querySelector('output').textContent=slider.value+'%';document.querySelectorAll('img+img').forEach(i=>i.style.opacity=slider.value/100)}
+</script></html>

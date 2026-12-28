@@ -1,0 +1,108 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SpongeBench-30 · Ora</title>
+<style>
+*{box-sizing:border-box}body{margin:30px auto;width:94%;max-width:1450px;background:#10181e;color:#edf3f6;font:15px/1.5 system-ui;font-variant-numeric:tabular-nums}
+header,nav,.pair,.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,.bar{justify-content:space-between}h1{font-size:clamp(26px,3vw,42px);letter-spacing:-.055em;margin:2px 0}a,b{color:#8ee4cc}small,p{color:#a7bdc9}small{font-size:13px}button,select{color:inherit;background:#20313d;padding:8px 13px;border-radius:7px;border:1px solid #354957;font:inherit;cursor:pointer}button:hover,select:hover{border-color:#8ee4cc}
+.pair{display:grid;grid-template-columns:1fr 1fr;align-items:start;margin:12px 0}article{min-width:0;background:#18262f;border:1px solid #283d4b;padding:12px;border-radius:12px}
+video,img{display:block;width:100%;aspect-ratio:1280/900;object-fit:contain;background:#0c1318;border-radius:7px}h2{font-size:18px;margin:0 0 9px}#stats strong{font-size:26px;letter-spacing:-.04em}#stats article{padding:12px 18px}#stats article:first-child strong{color:#99c5ff}#stats article:last-child strong{color:#8ee4cc}
+#rows{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px;margin:14px 0}#rows button{text-align:left;padding:8px}#rows button.active{border-color:#8ee4cc;background:#2b4048}
+#rows img{aspect-ratio:16/9;margin:5px 0}input{width:100%;accent-color:#8ee4cc}table{width:100%;text-align:left;border-collapse:collapse}td,th{border-bottom:1px solid #314556;padding:7px}th{color:#a7bdc9}section{overflow:auto}#current{font-size:17px}#status{color:#ffd88a}
+@media(max-width:690px){.pair{grid-template-columns:1fr}#rows{grid-template-columns:1fr 1fr}body{margin:15px auto;font-size:14px}}
+</style>
+<header><div><b>MUJOCO &nbsp; / &nbsp; ORA FP8 &nbsp; / &nbsp; V1</b><h1>SpongeBench-30</h1></div><nav><a href="/replays">Completed videos</a><a href="/paired.csv">Paired CSV</a><a href="/summary.json">Metrics</a><a href="/scenes.json">Poses</a><a href="/starts.zip">All starts</a></nav></header>
+<div class="bar"><span id="status">Loading…</span><span id="wins"></span></div>
+<div id="stats" class="pair"></div>
+<div class="bar"><b id="current"></b><nav><button id="follow">Follow live</button><button id="play">Play together</button><select id="speed"><option>1×</option><option>2×</option><option>4×</option></select></nav></div>
+<div class="pair" id="players"><article><h2>Base Ora</h2><div id="vbase"></div><p id="tbase"></p></article><article><h2>SpongeRL · Update 6</h2><div id="vupdate6"></div><p id="tupdate6"></p></article></div>
+<input id="seek" type="range" value="0" min="0" max="60" step=".166667" aria-label="Paired playback time">
+<div class="bar"><small>Live frames are buffered and may pause between updates. The initial image appears during warmup. Both videos use the same simulation clock.</small><nav id="views"></nav></div>
+<h2>By suite</h2><section><table><thead><tr><th>Setup</th><th>Base wins / trials</th><th>Update 6 wins / trials</th><th>Base placed</th><th>Update 6 placed</th></tr></thead><tbody id="suites"></tbody></table></section>
+<h2 style="margin-top:22px">Select a scene</h2><div id="rows"></div>
+<p>60 seconds · fresh 65,536-token context · 5 actions at 30 Hz · three camera views at 6 Hz. Success requires every ball inside and released at a chunk boundary. Strict success also requires zero detected box contact and zero simultaneous ball contact by both arms. Contacts are sampled at 30 Hz. Placement is the mean fraction of balls placed per episode. Timing rewards apply to four-ball trials only. A tie means both policies passed or both failed.</p>
+<script>
+const $=s=>document.getElementById(s), models=['base','update6'], labels=['Base Ora','SpongeRL · Update 6'], names={A:'2 + 2 fully visible',B:'Three centers in crop',C:'1 left, 3 right',D:'3 left, 1 right',E:'Two tight pairs',F:'Five balls',G:'3 + 3',H:'Six asymmetric'}
+let d,id='A1',follow=true,playing=false,clock=0,last=0
+const pct=v=>v==null?'—':(100*v).toFixed(1)+'%',dec=v=>v==null?'—':v.toFixed(3)
+const vids=()=>[...document.querySelectorAll('video')], rate=()=>parseInt($('speed').value)
+function pause(){playing=false;vids().forEach(v=>v.pause());$('play').textContent='Play together'}
+function move(t){clock=t;$('seek').value=t;vids().forEach(v=>{if(v.readyState)v.currentTime=Math.min(t,v.duration)})}
+$('seek').oninput=e=>{pause();move(+e.target.value)}
+$('speed').onchange=()=>vids().forEach(v=>v.playbackRate=rate())
+$('play').onclick=()=>{if(playing)return pause();if(!vids().length)return;if(clock>=Math.max(...vids().map(v=>v.duration)))move(0);playing=true;last=performance.now();$('play').textContent='Pause';vids().forEach(v=>{v.playbackRate=rate();if(clock<v.duration)v.play()})}
+setInterval(()=>{if(!playing)return;let v=vids().sort((a,b)=>b.duration-a.duration)[0];if(!v||v.ended)return pause();clock=v.currentTime;$('seek').value=clock;for(let other of vids())if(clock<other.duration&&Math.abs(other.currentTime-clock)>.22)other.currentTime=clock},200)
+function choose(key){pause();id=key;follow=false;move(0);draw()}
+$('follow').onclick=()=>{follow=true;draw()}
+async function showTrace(model,scene,result){
+ const meta=$('t'+model)
+ let panel=$('trace'+model)
+ if(!panel){
+  panel=document.createElement('div')
+  panel.id='trace'+model
+  meta.after(panel)
+ }
+ const url='/'+model+'/'+scene+'.jsonl'
+ if(panel.dataset.url!==url){panel.replaceChildren();panel.dataset.url=url}
+ if(!result||panel.dataset.complete===url)return
+ const response=await fetch(url,{cache:'no-store'})
+ if(!response.ok)return
+ const lines=(await response.text()).split('\n').slice(0,-1).map(line=>JSON.parse(line))
+ if(scene!==id||!lines.length)return
+ const entries=lines.flatMap(row=>row.turns.filter(t=>t.text.trim()).map(t=>[row.sim_seconds,t.text]))
+ const title=document.createElement('strong')
+ title.textContent='Ora trace · '+entries.length+' text turns · '+lines.length+' requests '
+ const download=document.createElement('a')
+ download.href=url
+ download.download=model+'-'+scene+'.jsonl'
+ download.textContent='Download JSONL'
+ const list=document.createElement('div')
+ list.style.cssText='max-height:250px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px'
+ for(const [sec,text] of entries){
+  const item=document.createElement('p'),button=document.createElement('button')
+  button.textContent=sec.toFixed(2)+' s'
+  button.disabled=result.stop==='running'
+  button.onclick=()=>{pause();move(sec)}
+  item.append(button,document.createTextNode(' '+text))
+  list.append(item)
+ }
+ const scroll=panel.lastChild?.scrollTop||0
+ panel.replaceChildren(title,download,list)
+ if(result.stop==='running')list.scrollTop=list.scrollHeight
+ else {list.scrollTop=scroll;panel.dataset.complete=url}
+}
+function draw(){
+let live=[],total=0
+$('stats').innerHTML=models.map((m,i)=>{let s=d.stats[m].all;total+=s.n;for(let [key,r] of Object.entries(d.results[m]))if(r.stop=='running')live.push([key,labels[i]+' · '+key+' · '+r.sim_seconds.toFixed(1)+' s · '+r.count+'/'+r.layout.total+' inside'])
+return '<article><div class="bar"><b>'+labels[i]+'</b><strong>'+pct(s.sr)+' SR</strong></div>'+s.wins+' / '+s.n+' successful · '+pct(s.strict_sr)+' strict · '+pct(s.placement_rate)+' placed<br><small>Four-ball reward '+dec(s.temporal_reward)+' · Box contact '+pct(s.box_contact_rate)+' · '+s.arm_stops+' clearance stops · Mean success time '+(s.completion_s?.toFixed(1)??'—')+' s</small></article>'}).join('')
+$('status').textContent=total+'/60 complete · '+(live[0]?.[1]??(total===60?'Finished':'Waiting for next trial'))
+let w=d.stats.paired;$('wins').textContent='Paired wins    Base '+w.base+'  /  Update 6 '+w.update6+'  /  Ties '+w.tie
+if(follow&&live.length&&id!=live[0][0]){pause();move(0);id=live[0][0]}
+let row=d.rows.find(x=>x.id==id)
+$('current').textContent=id+' · '+names[row.suite]+' · Seed '+row.seed
+$('views').innerHTML=['full','top','left','right'].map(v=>'<a target="_blank" href="/starts/'+id+'-'+v+'.jpg">'+v+'</a>').join('')
+for(let m of models){let r=d.results[m][id]
+if(typeof hasTraces!=='undefined')showTrace(m,id,r).catch(console.error)
+let ready=r&&r.stop!='running',v=$('v'+m),url=ready?'/'+m+'/'+id+'.mp4':'/starts/'+id+'-full.jpg'
+if(v.dataset.url!=url){pause();v.dataset.url=url;v.innerHTML=ready?'<video playsinline muted preload="metadata" src="'+url+'"></video>':'<img alt="Full overhead start" src="'+url+'">'}
+$('t'+m).innerHTML=r?(r.stop=='running'?'<b>LIVE · buffered</b>':r.stop.replaceAll('_',' '))+' · '+r.count+'/'+row.total+' inside · '+r.sim_seconds.toFixed(1)+' s · '+(row.total==4?'Reward ':'Placed ')+dec(r.reward)+' · Box ticks '+r.box_touch_ticks+(ready?' · <a href="'+url+'">MP4</a>':''):'Queued'}
+$('suites').innerHTML=Object.entries(names).map(([k,n])=>{let s=models.map(m=>d.stats[m].suites[k]);return '<tr><td>'+k+' · '+n+'</td>'+s.map(x=>'<td>'+x.wins+'/'+x.n+'</td>').join('')+s.map(x=>'<td>'+pct(x.placement_rate)+'</td>').join('')+'</tr>'}).join('')
+for(let x of d.rows){let b=$('b'+x.id);if(!b){b=document.createElement('button');b.id='b'+x.id;b.onclick=()=>choose(x.id);b.innerHTML='<b>'+x.id+'</b> · '+x.left+' L / '+x.right+' R<img loading="lazy" alt="Top crop" src="/starts/'+x.id+'-top.jpg"><small></small>';$('rows').append(b)}
+b.className=x.id==id?'active':'';b.lastChild.textContent=models.map((m,i)=>{let r=d.results[m][x.id];return (i?'U6 ':'Base ')+(r?r.count+'/'+x.total:'—')}).join('   ·   ')}
+}
+let fetching=false
+async function preview(){
+ if(!d||fetching||document.hidden)return
+ let m=models.find(m=>d.results[m][id]?.stop=='running')
+ if(!m)return
+ let current=id, target=$('v'+m).querySelector('img')
+ if(!target)return
+ fetching=true
+ try{
+ let response=await fetch('/'+m+'/'+current+'.part.jpg',{cache:'no-cache'})
+ if(!response.ok)return
+ let url=URL.createObjectURL(await response.blob())
+ if(id==current&&target.isConnected){let old=target.src;target.src=url;if(old.startsWith('blob:'))URL.revokeObjectURL(old)}
+ else URL.revokeObjectURL(url)
+ }finally{fetching=false}
+}
+setInterval(preview,320)
+async function load(){try{d=await(await fetch('/data')).json();draw()}catch(e){$('status').textContent='Reconnecting…';console.error(e)}finally{setTimeout(load,4000)}}load()
+</script></html>

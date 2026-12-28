@@ -220,3 +220,10 @@ playground.env
 .modal_spend_ledger.json
 .modal_spend_ledger.json.lock
 .modal_spend_ledger.json.tmp*
+
+# Per-machine robot identities and generated Tropicana preview exports
+/.real2sim.local
+/ora_sim/ora_tropicana_scene/*.zip
+/ora_sim/ora_tropicana_scene/*.jpg
+/ora_sim/ora_tropicana_scene/*.mp4
+/ora_sim/ora_tropicana_scene/episode1.npz

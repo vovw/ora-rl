@@ -1,0 +1,112 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>Mark spawn areas · SpongeRL</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1540px;padding:22px 3%;font:16px/1.45 system-ui;color:#f0f5f5;background:#101719}
+h1{font-size:clamp(21px,2.5vw,32px);margin:5px 0}a{color:#f8d477}p,small{color:#adc3c5;margin:4px 0 12px}
+header,nav,footer{display:flex;gap:10px;align-items:center;flex-wrap:wrap}header,footer{justify-content:space-between}
+nav{margin:15px 0}button,select{background:#203032;border:1px solid #486064;border-radius:8px;padding:10px 13px;color:inherit;font:inherit;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}button:hover:enabled,button.active{border-color:#ffda75;color:#ffda75}
+#save{background:#ffda75;color:#192323;font-weight:700;margin-left:auto}
+#surface{position:relative;aspect-ratio:16/9;background:#233232;overflow:hidden;border-radius:10px}
+img,svg{width:100%;height:100%;display:block;position:absolute;inset:0}
+svg{touch-action:none;cursor:crosshair;user-select:none}#regions{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+#regions button{font-size:14px;border-left:6px solid var(--color)}
+#status{color:#8ee6cc}#pos{font:14px monospace}
+@media(max-width:720px){body{font-size:14px;padding:10px}nav{gap:6px}button,select{padding:8px}#save{margin:0}}
+</style>
+<header><div><a href="/">← SpongeRL library</a><h1>Mark spawn areas</h1></div><select id="frame" aria-label="Real starting image"></select></header>
+<p>Drag a rectangle over the table. Drag any corner to reshape it. In Move mode, drag inside a region to reposition it. Each starting image has its own saved areas.</p>
+<nav><select id="kind" aria-label="Region type"></select><button id="draw" class="active">Draw</button><button id="move">Move</button><button id="undo">Undo</button><button id="del">Remove selected</button><button id="save" disabled>Save to Yambox</button></nav>
+<div id="surface"><img id="photo" alt="Real YAM overhead camera, episode start" draggable="false"><svg id="overlay" viewBox="0 0 1280 720"></svg></div>
+<footer><span id="pos">D435 · 1280 × 720</span><span id="status" role="status">Loading…</span></footer>
+<div id="regions"></div><p>Use “Ball spawn” for a shared area, or draw separate left and right areas. Mark the box only if you want its position to vary. Saved points use original camera pixels.</p>
+<script>
+const $=id=>document.getElementById(id),svg=$('overlay'),frame=$('frame'),kind=$('kind')
+const kinds={balls:['Ball spawn','#4ff8bd'],left:['Left balls','#64caff'],right:['Right balls','#ed9aff'],box:['Box spawn','#ffce56'],exclude:['Keep clear','#ff7878']}
+for(let i=1;i<=5;i++)frame.add(new Option('Real start '+i,i))
+for(const [id,[label]] of Object.entries(kinds))kind.add(new Option(label,id))
+const key=location.hash.slice(1)||sessionStorage.getItem('marker')||''
+if(key)sessionStorage.setItem('marker',key)
+let items=[],historyStack=[],selected=-1,mode='draw',drag=null,ep=1,ready=false,busy=false,dirty=false
+const clone=x=>JSON.parse(JSON.stringify(x))
+function say(t){$('status').textContent=t}
+function paint(){
+ let html=''
+ $('regions').replaceChildren()
+ items.forEach(({kind:k,points:p},i)=>{
+  const [name,color]=kinds[k],active=i===selected
+  html+='<polygon data-i="'+i+'" points="'+p.map(x=>x.join(',')).join(' ')+'" stroke="'+color+'" stroke-width="3" fill="'+color+'" fill-opacity=".17"/>'
+  let x=Math.min(1110,Math.min(...p.map(v=>v[0]))),y=Math.max(30,Math.min(...p.map(v=>v[1])))
+  html+='<g pointer-events="none"><rect x="'+x+'" y="'+(y-30)+'" rx="5" width="170" height="29" fill="'+color+'"/><text x="'+(x+8)+'" y="'+(y-9)+'" fill="#0c1820" font-size="18" font-weight="700">'+(i+1)+' · '+name+'</text></g>'
+  if(active)p.forEach(([a,b],j)=>html+='<circle data-i="'+i+'" data-j="'+j+'" cx="'+a+'" cy="'+b+'" r="10" fill="'+color+'" stroke="#10242a" stroke-width="3" style="cursor:grab"/>')
+  let btn=document.createElement('button');btn.style.setProperty('--color',color);btn.textContent=(i+1)+' · '+name;btn.className=active?'active':'';btn.onclick=()=>{selected=i;paint()};$('regions').append(btn)
+ })
+ svg.innerHTML=html
+ $('undo').disabled=busy||!historyStack.length;$('del').disabled=busy||selected<0
+ $('save').disabled=!ready||busy||!!drag||!dirty||!key
+ frame.disabled=busy||!!drag
+}
+function modeSet(m){mode=m;svg.style.cursor=m==='draw'?'crosshair':'move';for(const k of ['draw','move'])$(k).classList.toggle('active',m===k)}
+$('draw').onclick=()=>modeSet('draw');$('move').onclick=()=>modeSet('move');kind.onchange=()=>{selected=-1;modeSet('draw');paint()}
+function coords(e){const p=svg.getBoundingClientRect();return [Math.max(0,Math.min(1279,Math.round((e.clientX-p.left)*1280/p.width))),Math.max(0,Math.min(719,Math.round((e.clientY-p.top)*720/p.height)))]}
+function changed(){dirty=true;say('Unsaved changes');paint()}
+function valid(p){
+ const cross=p.map(([x,y],i)=>{const [a,b]=p[(i+1)%4],[c,d]=p[(i+2)%4];return (a-x)*(d-y)-(b-y)*(c-x)})
+ return cross.every(v=>v>0)||cross.every(v=>v<0)
+}
+svg.onpointerdown=e=>{
+ if(!ready||busy||drag||e.button!==0)return
+ const start=coords(e),{i,j}=e.target.dataset,before=clone(items)
+ if(j!=null){selected=+i;drag={corner:+j}}
+ else if(mode==='move'){if(i==null)return;selected=+i;drag={move:true}}
+ else{if(items.length>=24){say('Maximum of 24 regions per image');return}selected=items.length;items.push({kind:kind.value,points:[start,start,start,start]});drag={draw:true}}
+ Object.assign(drag,{start,before,id:e.pointerId});svg.setPointerCapture(e.pointerId);paint()
+}
+svg.onpointermove=e=>{
+ const [x,y]=coords(e);$('pos').textContent='X '+x+'   Y '+y+' px'
+ if(!drag||drag.id!==e.pointerId)return
+ const [a,b]=drag.start,r=items[selected]
+ if(drag.draw)r.points=[[a,b],[x,b],[x,y],[a,y]]
+ else if(drag.move){
+  const orig=drag.before[selected].points
+  const clamp=(n,k,max)=>Math.max(-Math.min(...orig.map(p=>p[k])),Math.min(n,max-Math.max(...orig.map(p=>p[k]))))
+  const dx=clamp(x-a,0,1279),dy=clamp(y-b,1,719)
+  r.points=orig.map(([u,v])=>[u+dx,v+dy])
+ }else r.points[drag.corner]=[x,y]
+ paint()
+}
+function finish(e){
+ if(!drag||drag.id!==e.pointerId)return
+ if(e.type==='pointerup')svg.onpointermove(e)
+ const before=drag.before;drag=null
+ if(e.type==='pointercancel'||!valid(items[selected].points)){
+  items=before;selected=Math.min(selected,items.length-1);say('Draw a rectangle or adjust the corners without crossing edges.');paint()
+ }else if(JSON.stringify(before)!==JSON.stringify(items)){historyStack.push(before);changed()}else paint()
+}
+svg.onpointerup=svg.onpointercancel=finish
+$('undo').onclick=()=>{if(drag||!historyStack.length)return;items=historyStack.pop();selected=items.length-1;changed()}
+$('del').onclick=()=>{if(drag||selected<0)return;historyStack.push(clone(items));items.splice(selected,1);selected=items.length-1;changed()}
+async function api(data){
+ const r=await fetch('/mark/data/'+ep,{method:data?'POST':'GET',headers:{'X-Marker-Key':key,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined,cache:'no-store'})
+ if(!r.ok)throw Error(r.status===403?'Open the editing link from chat to enable saving.':'Could not '+(data?'save':'load')+' — please retry.')
+ return await r.json()
+}
+async function load(){
+ if(dirty&&!confirm('Discard unsaved changes to this image?')){frame.value=ep;return}
+ ep=+frame.value;ready=false;busy=true;dirty=false;items=[];selected=-1;historyStack=[];paint();say('Loading…')
+ $('photo').src='/hardware/ep-'+ep+'/full-real.jpg'
+ try{
+ const [result]=await Promise.all([api(),$('photo').decode()])
+ items=result.regions;selected=items.length-1;ready=true;say(items.length?'Loaded saved areas':'Ready to draw')
+ }catch(e){say(e.message)}
+ busy=false;paint()
+}
+frame.onchange=load
+$('save').onclick=async()=>{
+ busy=true;paint();say('Saving…')
+ try{await api({regions:items});dirty=false;say('Saved to Yambox · Real start '+ep+' · '+items.length+' areas')}catch(e){say(e.message)}
+ busy=false;paint()
+}
+window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=''}}
+load()
+</script></html>

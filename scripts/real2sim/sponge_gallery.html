@@ -1,0 +1,72 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SpongeRL · Rollout library</title>
+<style>
+*{box-sizing:border-box}body{background:#101719;color:#f3f6f6;max-width:1430px;margin:auto;padding:24px 3%;font:16px/1.45 system-ui}header,nav,.bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px}header,.bar{justify-content:space-between}h1,h2,p{margin:.3em 0}h1{font-size:clamp(23px,3vw,34px)}a{color:#ffda75}p,small{color:#b0c2c5}button,select,input{color:inherit;background:#1b292c;border:1px solid #415255;border-radius:7px;padding:9px;font:inherit}button,select{cursor:pointer}button:hover,button.on{border-color:#ffda75;color:#ffda75}main{display:grid;grid-template-columns:1.12fr 1fr;gap:26px;margin-top:20px}video{width:100%;max-height:66vh;display:block;background:#090e10;border-radius:9px;margin:10px 0}#list{overflow:auto;max-height:57vh}#list button,.head{display:grid;width:100%;grid-template-columns:45px 1fr 57px 54px;align-items:center;text-align:left;gap:6px;font-size:14px;padding:8px 10px;margin-bottom:5px}.head{color:#acc0c2;font-weight:bold;margin:6px 0}#list small{display:block}#list button.on{background:#303021}#list .win{color:#6fe2ab}#map{width:100%;background:#f4f7f5;border-radius:8px;display:block;margin:8px 0}#map text{fill:#143138;font-size:21px;font-weight:650}#info{min-height:2.9em}section{min-width:0}nav{gap:8px}nav button,select,input{font-size:14px}#allmap{margin:38px auto 22px;width:100%;display:block;border-radius:10px}#episode{width:90px}select{max-width:100%}#foot{margin-bottom:30px}
+@media(max-width:880px){main{display:flex;flex-direction:column}video{max-height:55vh}#list{max-height:47vh}header{gap:4px}body{padding-top:12px}#list button,.head{grid-template-columns:32px 1fr 42px 39px;font-size:13px}}
+</style>
+<header><div><h1>SpongeRL · Rollout library</h1><p>68 Ora rollouts · 5 hardware-command replays · 4 balls</p></div>
+<nav><a href="/grpo/">GRPO monitor</a> · <a href="/starts/">100 marked starts</a> · <a href="#maps">Spawn diagram</a> · <a href="/spawn.csv">Coordinates CSV</a></nav></header>
+<main><section>
+<div class="bar"><b id="name"></b><nav><button id="prev" aria-label="Previous replay">←</button><button id="next" aria-label="Next replay">→</button></nav></div>
+<video controls playsinline muted preload="metadata" id="play"></video>
+<nav id="feeds"></nav><p id="info"></p><nav><a id="download">Open video ↗</a><label><input id="auto" type="checkbox"> Play next</label></nav>
+</section><section>
+<nav><select id="batch" aria-label="Filter by batch"><option value="">All recordings</option><option value="wins">4/4 · Ora successes</option></select><input type="number" min="1" max="60" id="episode" placeholder="Ep. #" aria-label="Episode number"><small id="count"></small></nav>
+<div class="head"><span>Ep.</span><span>Batch / stop</span><span>Inside</span><span>Score</span></div><div id="list"></div>
+<div class="bar"><b id="layout"></b><small>Starting pose · far edge ↑</small></div>
+<svg id="map" viewBox="-430 -855 860 330" role="img" aria-label="Top view of selected ball positions and box"></svg>
+<small>Numbered circles show the four balls. Colored rectangles mark the limits for their centers. Brown shows the box.</small>
+</section></main>
+<a id="maps" href="/spawn.svg"><img id="allmap" src="/spawn.svg" alt="Five spawn layouts and the ball center coordinates from all 60 starts"></a>
+<nav id="foot"><a href="/spawn.png">PNG diagram</a><a href="/spawn.svg">Scalable diagram</a><a href="/spawn.csv">All starting positions</a><a href="/fixed60/">Latest batch</a><a href="/boxfix/">Recovery tests</a></nav>
+<script>
+const {rows,starts,layouts}=__DATA__
+const $=s=>document.getElementById(s),video=$('play'),batch=$('batch'),list=$('list')
+let subset=[],selected,feed='cameras'
+const groups=new Map(rows.map(r=>[r.group,r.label]))
+groups.forEach((label,id)=>batch.add(new Option(label,id)))
+const href=r=>'/'+r.group+'/ep-'+r.ep+'/'
+function changeFeed(k,keep=false,play=false){
+ const time=keep?video.currentTime:0,go=play||(keep&&!video.paused)
+ feed=k;video.poster=href(selected)+'cameras.jpg';video.src=href(selected)+k+'.mp4';$('download').href=video.src
+ video.onloadedmetadata=()=>{if(time)video.currentTime=Math.min(time,video.duration);if(go)video.play().catch(()=>{})}
+ for(const b of $('feeds').children)b.classList.toggle('on',b.value===feed)
+}
+function map(r){
+ const {box:[x,y,a],balls}=layouts[r.seed%5]
+ let svg='<rect x="-90" y="-126.5" width="180" height="253" fill="#edcca0" stroke="#955820" stroke-width="3" transform="translate('+(-y*1000)+','+(-x*1000)+') rotate('+(-a*180/Math.PI)+')"/>'
+ svg+='<text text-anchor="middle" x="'+(-y*1000)+'" y="'+(-x*1000+7)+'">Box</text>'
+ const colors=['#137c74','#235bc1','#9b3fa8','#c03b20']
+ balls.forEach(([x,y],i)=>{
+ const top=Math.min(802,x*1000+32)
+ svg+='<rect x="'+(-1000*y-32)+'" y="'+(-top)+'" width="64" height="'+(top-1000*x+32)+'" stroke="'+colors[i]+'" stroke-width="3" fill="'+colors[i]+'" fill-opacity=".16"/>'
+ })
+ starts[r.seed].forEach(([x,y],i)=>{
+ svg+='<g transform="translate('+(-1000*y)+','+(-1000*x)+')"><circle r="34.5" stroke="'+colors[i]+'" stroke-width="3" fill="#ffdb51" fill-opacity=".65"/><text text-anchor="middle" y="7">'+(i+1)+'</text></g>'
+ })
+ $('map').innerHTML=svg;$('layout').textContent='Layout '+(1+r.seed%5)+' · Seed '+r.seed
+}
+function select(r,play=false){
+ selected=r;const hw=r.group==='hardware'
+ $('name').textContent='Ep. '+r.ep+' · '+r.label
+ $('info').textContent=r.seconds+' s · '+r.count+'/4 inside · '+r.score.toFixed(1)+' reward'+(hw?' · Recorded motor commands replayed in MuJoCo':' · '+r.contacts+' box-contact ticks · '+r.retries+' retries')
+ const cams={cameras:'Combined',top:'Top',left_wrist:'Left wrist',right_wrist:'Right wrist'}
+ if(hw)Object.assign(cams,{compare:'Real vs sim',original:'Old collider'})
+ $('feeds').replaceChildren()
+ Object.entries(cams).forEach(([k,label])=>{const b=document.createElement('button');b.value=k;b.textContent=label;b.onclick=()=>changeFeed(k,true);$('feeds').append(b)})
+ changeFeed(cams[feed]?feed:'cameras',false,play);map(r)
+ Array.from(list.children).forEach((b,i)=>b.classList.toggle('on',subset[i]===r))
+}
+function filter(){
+ subset=rows.filter(r=>(batch.value==='wins'?r.score===1&&r.group!=='hardware':!batch.value||r.group===batch.value)&&(!$('episode').value||+$('episode').value===r.ep))
+ list.replaceChildren();$('count').textContent=subset.length+' shown'
+ subset.forEach(r=>{const b=document.createElement('button')
+ b.innerHTML='<b>'+String(r.ep).padStart(2,'0')+'</b><span>'+r.label+'<small>'+r.stop.replaceAll('_',' ')+' · '+r.seconds+' s</small></span><b class="'+(r.count===4?'win':'')+'">'+r.count+'/4</b><span>'+r.score.toFixed(1)+'</span>'
+ b.onclick=()=>select(r,true);list.append(b)})
+ if(subset.length)select(subset[0]);else list.textContent='No matches. Clear the episode number or change the batch.'
+}
+function move(n){if(!subset.length)return;const i=(subset.indexOf(selected)+n+subset.length)%subset.length;select(subset[i],true);list.scrollTop=list.children[i].offsetTop-list.children[0].offsetTop}
+$('prev').onclick=()=>move(-1);$('next').onclick=()=>move(1);video.onended=()=>{if($('auto').checked&&selected!==subset.at(-1))move(1)}
+batch.onchange=()=>{$('episode').value='';filter()};$('episode').oninput=filter
+if(location.hash==='#wins')batch.value='wins';filter()
+</script></html>

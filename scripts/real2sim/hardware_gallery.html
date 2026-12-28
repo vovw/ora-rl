@@ -1,0 +1,54 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Ora · Hardware rollouts</title>
+<style>
+*{box-sizing:border-box}body{background:#101417;color:#f1f4f6;font:15px/1.5 system-ui;margin:0 auto;padding:3vh 3vw;max-width:1660px}header,nav,.tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:24px}small,a,b{color:#80e8cc}small{letter-spacing:.14em;font-weight:700}h1{margin:4px 0;font-size:clamp(24px,3vw,38px);letter-spacing:-.04em}main{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:22px}video{display:block;width:100%;background:#080b0c;border-radius:12px;aspect-ratio:1272/480}button,select,input{border:1px solid #34404a;border-radius:8px;background:#192126;color:#f1f4f6;padding:9px 12px;font:inherit;max-width:100%}button,select{cursor:pointer}button:hover,button.active{background:#173933;border-color:#80e8cc}button:disabled{opacity:.4}nav{margin:14px 0}nav a{margin-left:auto}a{text-decoration:none}a:hover{text-decoration:underline}article{background:#192126;padding:18px;border-radius:12px}p{font-size:17px;line-height:1.6;margin:.5em 0}aside{min-width:0}#list{max-height:65vh;overflow:auto}#list button{display:block;width:100%;text-align:left;margin:6px 0;font-variant-numeric:tabular-nums}span,footer,#details{color:#adbdc7;font-size:14px}#list span{display:block;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}#list em{float:right;font-style:normal;color:#a9c2ce}input[type=search]{width:100%;margin:8px 0}.tools>*{flex:1}footer{margin-top:20px}h2{font-size:19px;margin:0 0 10px}#count{margin:8px 0;display:block} @media(max-width:920px){main{display:block}aside{margin-top:24px}#list{max-height:42vh}body{padding:18px}nav a{margin-left:0}}
+</style>
+<header><div><small>ORA &nbsp; / &nbsp; YAM BOX &nbsp; / &nbsp; BATCH 23</small><h1>Two bottles · Hardware rollouts</h1><span id=summary></span></div>
+<nav><a href="../episode1/sim-g64xrYm5/">4090 simulation ↗</a><a href="../episode1/yam2-grpo-20261219-072809/">GRPO replays ↗</a></nav></header>
+<main><section><h2 id=title>Loading recordings…</h2>
+<video id=video controls muted playsinline preload=auto></video>
+<nav><button id=prev>← Previous</button><button id=next>Next →</button><select id=rate aria-label="Playback speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>1.5</option><option>2</option></select>×
+<label><input type=checkbox id=auto checked> Auto-next</label><a id=save download>Download MP4</a></nav>
+<article><small>RECORDED PROMPT</small><p id=prompt></p><div id=details></div></article>
+<footer>Recorded at 30 fps with Karma at half speed. The wrist views share the overhead camera’s timeline. Outcome labels come from the operator. Interrupted clips show the frames saved before the stop.</footer></section>
+<aside><div class=tools><select id=session aria-label="Session"><option value="">All sessions</option></select><select id=status aria-label="Outcome"><option value="">All attempts</option><option>Interrupted</option><option>Completed</option><option>Unlabelled</option><option>Unsuccessful</option></select></div>
+<input type=search placeholder="Search recorded prompts" id=query><span id=count></span><div id=list></div></aside></main>
+<script>
+const el=id=>document.getElementById(id),v=el('video'),list=el('list'),pad=n=>String(n).padStart(2,'0'),time=s=>s.slice(-6).match(/../g).join(':');
+const label=e=>e.success==null?'Unlabelled':e.success?'Successful':'Unsuccessful',state=e=>e.interrupted==null?'Unlabelled':e.interrupted?'Interrupted':'Completed';
+let all=[],shown=[],current;
+function select(e,play=false){
+ if(!e)return;
+ current=e;location.hash=String(e.n);
+ el('title').textContent='Replay '+pad(e.n)+' · '+time(e.session)+' · Episode '+pad(e.episode);
+ el('prompt').textContent=e.prompt;el('details').textContent=[...new Set([label(e),state(e),e.frames+' frames',e.seconds.toFixed(1)+' s'])].join('  ·  ');
+ v.src=el('save').href=e.file;v.playbackRate=Number(el('rate').value);if(play)v.play().catch(()=>{});
+ const i=shown.indexOf(e);el('prev').disabled=i===0;el('next').disabled=i===shown.length-1;
+ Array.from(list.children).forEach((b,j)=>b.classList.toggle('active',i===j));
+ const b=list.children[i];if(b && (b.offsetTop-list.children[0].offsetTop<list.scrollTop||b.offsetTop-list.children[0].offsetTop+b.offsetHeight>list.scrollTop+list.clientHeight))list.scrollTop=b.offsetTop-list.children[0].offsetTop;
+}
+function filter(){
+ const s=el('session').value,k=el('status').value,q=el('query').value.trim().toLowerCase();
+ shown=all.filter(e=>(!s||s===e.session)&&(!k||[state(e),label(e)].includes(k))&&e.prompt.toLowerCase().includes(q));
+ list.replaceChildren();el('count').textContent=shown.length+' of '+all.length+' replays';
+ for(const e of shown){
+ const b=document.createElement('button');b.innerHTML='<em>'+e.seconds.toFixed(1)+'s</em><b>'+pad(e.n)+'</b> · '+time(e.session)+' · EP '+pad(e.episode)+'<span></span><span>'+state(e)+'</span>';
+ b.querySelector('span').textContent=e.prompt;b.onclick=()=>select(e,true);list.append(b)}
+ if(!shown.length){v.pause();el('prev').disabled=el('next').disabled=true;return}
+ const chosen=shown.includes(current)?current:shown[0];
+ if(chosen===current&&v.getAttribute('src')){list.children[shown.indexOf(current)].classList.add('active');el('prev').disabled=shown[0]===current;el('next').disabled=shown.at(-1)===current}
+ else select(chosen);
+}
+el('next').onclick=()=>select(shown[shown.indexOf(current)+1],true);
+el('prev').onclick=()=>select(shown[shown.indexOf(current)-1],true);
+v.onended=()=>{if(el('auto').checked)el('next').click()};
+el('rate').onchange=()=>v.playbackRate=Number(el('rate').value);
+for(const id of ['session','status','query'])el(id).oninput=filter;
+fetch('episodes.json').then(r=>r.json()).then(rows=>{
+ all=rows.map((e,i)=>({...e,n:i+1}));
+ const sessions=new Set(all.map(e=>e.session));
+ for(const s of sessions)el('session').add(new Option(time(s),s));
+ el('summary').textContent=all.length+' replays · '+sessions.size+' sessions · '+all.filter(e=>e.success===true).length+' labelled successful · '+all.filter(e=>e.success==null).length+' unlabelled';
+ current=all[Number(location.hash.slice(1))-1];filter()
+});
+</script></html>

@@ -96,7 +96,10 @@ EVAL_CPU, EVAL_MEM_MB, EVAL_TIMEOUT_S = 12, 49152, 60 * 60 * 4
 RUN_CMD_CPU, RUN_CMD_MEM_MB, RUN_CMD_TIMEOUT_S = 12, 65536, 60 * 60 * 12
 DEV_SHELL_CPU, DEV_SHELL_MEM_MB, DEV_SHELL_TIMEOUT_S = 12, 65536, 60 * 60 * 6
 PLAYGROUND_CPU, PLAYGROUND_MEM_MB, PLAYGROUND_TIMEOUT_S = 12, 49152, 60 * 60 * 3
-TRAIN_GRPO_CPU, TRAIN_GRPO_MEM_MB, TRAIN_GRPO_TIMEOUT_S = 12, 65536, 60 * 60 * 6
+# Match the requested resources in both the local and container-side spend guards.
+GRPO_COMPACT = os.environ.get("ORA_GRPO_COMPACT", "0")
+TRAIN_GRPO_CPU, TRAIN_GRPO_MEM_MB = (6, 32768) if GRPO_COMPACT == "1" else (12, 65536)
+TRAIN_GRPO_TIMEOUT_S = 60 * 60 * 6
 
 _CALLER_TIMEOUT_GRACE_S = 30.0
 
@@ -1141,6 +1144,7 @@ def playground(
     gpu=DEFAULT_GPU,
     cpu=TRAIN_GRPO_CPU,
     memory=TRAIN_GRPO_MEM_MB,
+    env={"ORA_GRPO_COMPACT": GRPO_COMPACT},
     timeout=clamp_decorator_timeout(
         TRAIN_GRPO_TIMEOUT_S, gpu=DEFAULT_GPU, cpu=TRAIN_GRPO_CPU, memory_mb=TRAIN_GRPO_MEM_MB
     ),
@@ -1157,6 +1161,9 @@ def _run_train_grpo(
     group_size: int,
     num_stations: int,
     max_chunks: int,
+    training_seconds: int = 0,
+    eval_max_chunks: int = 0,
+    seed_stride: int = 0,
     lr: float,
     kl_beta: float,
     clip_eps: float,
@@ -1190,7 +1197,7 @@ def _run_train_grpo(
         timeout_seconds=budget_timeout_seconds,
         outputs_vol=outputs_vol,
     ):
-        ws = bootstrap_workspace(build_mjshare=True)
+        ws = bootstrap_workspace(build_mjshare=(tasks or task) not in ("yam_two_bottles", "yam_roll_marker", "yam_uncap_sort", "yam_cube_stack", "yam_sponge"))
         run_dir = Path(OUTPUTS_MOUNT) / "rl" / run_name
         run_dir.mkdir(parents=True, exist_ok=True)
         metrics_file = run_dir / "metrics.jsonl"
@@ -1212,6 +1219,12 @@ def _run_train_grpo(
             str(num_stations),
             "--max-chunks",
             str(max_chunks),
+            "--training-seconds",
+            str(training_seconds),
+            "--eval-max-chunks",
+            str(eval_max_chunks),
+            "--seed-stride",
+            str(seed_stride),
             "--base-checkpoint",
             base_checkpoint,
             "--output-root",
@@ -1317,6 +1330,9 @@ def train_grpo(
     group_size: int = 8,
     num_stations: int = 4,
     max_chunks: int = 250,
+    training_seconds: int = 0,
+    eval_max_chunks: int = 0,
+    seed_stride: int = 0,
     lr: float = 1e-5,
     kl_beta: float = 0.04,
     clip_eps: float = 0.2,
@@ -1368,6 +1384,9 @@ def train_grpo(
             group_size=group_size,
             num_stations=num_stations,
             max_chunks=max_chunks,
+            training_seconds=training_seconds,
+            eval_max_chunks=eval_max_chunks,
+            seed_stride=seed_stride,
             lr=lr,
             kl_beta=kl_beta,
             clip_eps=clip_eps,

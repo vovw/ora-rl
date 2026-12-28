@@ -1,0 +1,192 @@
+[
+  {
+    "seed": 1,
+    "scene": 51,
+    "crop_centers": 3
+  },
+  {
+    "seed": 3,
+    "scene": 52,
+    "crop_centers": 3
+  },
+  {
+    "seed": 5,
+    "scene": 53,
+    "crop_centers": 3
+  },
+  {
+    "seed": 7,
+    "scene": 54,
+    "crop_centers": 3
+  },
+  {
+    "seed": 9,
+    "scene": 55,
+    "crop_centers": 3
+  },
+  {
+    "seed": 11,
+    "scene": 56,
+    "crop_centers": 3
+  },
+  {
+    "seed": 13,
+    "scene": 57,
+    "crop_centers": 3
+  },
+  {
+    "seed": 15,
+    "scene": 58,
+    "crop_centers": 3
+  },
+  {
+    "seed": 17,
+    "scene": 59,
+    "crop_centers": 3
+  },
+  {
+    "seed": 19,
+    "scene": 60,
+    "crop_centers": 3
+  },
+  {
+    "seed": 21,
+    "scene": 61,
+    "crop_centers": 3
+  },
+  {
+    "seed": 25,
+    "scene": 63,
+    "crop_centers": 3
+  },
+  {
+    "seed": 27,
+    "scene": 64,
+    "crop_centers": 3
+  },
+  {
+    "seed": 29,
+    "scene": 65,
+    "crop_centers": 3
+  },
+  {
+    "seed": 31,
+    "scene": 66,
+    "crop_centers": 3
+  },
+  {
+    "seed": 33,
+    "scene": 67,
+    "crop_centers": 3
+  },
+  {
+    "seed": 37,
+    "scene": 69,
+    "crop_centers": 3
+  },
+  {
+    "seed": 39,
+    "scene": 70,
+    "crop_centers": 3
+  },
+  {
+    "seed": 43,
+    "scene": 72,
+    "crop_centers": 3
+  },
+  {
+    "seed": 47,
+    "scene": 74,
+    "crop_centers": 3
+  },
+  {
+    "seed": 49,
+    "scene": 75,
+    "crop_centers": 3
+  },
+  {
+    "seed": 53,
+    "scene": 77,
+    "crop_centers": 3
+  },
+  {
+    "seed": 55,
+    "scene": 78,
+    "crop_centers": 3
+  },
+  {
+    "seed": 57,
+    "scene": 79,
+    "crop_centers": 3
+  },
+  {
+    "seed": 59,
+    "scene": 80,
+    "crop_centers": 3
+  },
+  {
+    "seed": 61,
+    "scene": 81,
+    "crop_centers": 3
+  },
+  {
+    "seed": 65,
+    "scene": 83,
+    "crop_centers": 3
+  },
+  {
+    "seed": 67,
+    "scene": 84,
+    "crop_centers": 3
+  },
+  {
+    "seed": 73,
+    "scene": 87,
+    "crop_centers": 3
+  },
+  {
+    "seed": 75,
+    "scene": 88,
+    "crop_centers": 3
+  },
+  {
+    "seed": 79,
+    "scene": 90,
+    "crop_centers": 3
+  },
+  {
+    "seed": 83,
+    "scene": 92,
+    "crop_centers": 3
+  },
+  {
+    "seed": 85,
+    "scene": 93,
+    "crop_centers": 3
+  },
+  {
+    "seed": 87,
+    "scene": 94,
+    "crop_centers": 3
+  },
+  {
+    "seed": 89,
+    "scene": 95,
+    "crop_centers": 3
+  },
+  {
+    "seed": 93,
+    "scene": 97,
+    "crop_centers": 3
+  },
+  {
+    "seed": 97,
+    "scene": 99,
+    "crop_centers": 3
+  },
+  {
+    "seed": 99,
+    "scene": 100,
+    "crop_centers": 3
+  }
+]

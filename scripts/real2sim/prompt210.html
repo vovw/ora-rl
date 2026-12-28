@@ -1,0 +1,46 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ora · Tropicana prompt comparison</title>
+<style>
+*{box-sizing:border-box}body{background:#101819;color:#edf7f5;font:16px/1.5 system-ui;width:min(94%,1200px);margin:3vh auto}
+small,p{color:#b6caca}a,b{color:#72ebc2}h1,h2{margin:6px 0 12px;letter-spacing:-.035em}main{display:grid;grid-template-columns:1fr 1.15fr;gap:18px}
+article{background:#192628;padding:20px;border-radius:16px}img,progress{width:100%;border-radius:10px;accent-color:#72ebc2}
+section{overflow:auto}table{width:100%;text-align:right;font-variant-numeric:tabular-nums;border-collapse:collapse}
+td,th{padding:9px 7px;border-bottom:1px solid #35494a}td:first-child,th:first-child{text-align:left;min-width:235px}tr.active{background:#243d3c}
+details{text-align:left;max-width:430px}summary{cursor:pointer}details p{font-size:14px}#err{color:#ffbb8a}@media(max-width:740px){main{display:block}article{margin-bottom:12px}}
+</style>
+<small>ORA BASE FP8 &nbsp; / &nbsp; TROPICANA V5 &nbsp; / &nbsp; 7 PROMPTS × 30 LAYOUTS</small>
+<h1 id="status">Connecting…</h1>
+<main><article><img id="feed" alt="Top and wrist views"><small id="err"></small></article>
+<article><h2 id="current"></h2><progress max="210" id="progress"></progress><p id="prompt"></p>
+<b id="live"></b><p id="estimate"></p><div id="best"></div><p><a href="leaderboard.csv">Leaderboard CSV</a> · <a href="scores.csv" id="scores">All scores</a> · <a href="config.json">Run config</a></p></article></main>
+<h2>Batch comparison</h2>
+<section><table><thead><tr><th>Prompt and replays</th><th>Done</th><th>Wins</th><th>SR</th><th>Shaped</th><th>Sparse</th><th>Penalized</th><th>Zone stops</th><th>Clearance stops</th></tr></thead><tbody id="table"></tbody></table></section>
+<p>Click a prompt title to read the full instruction. Every batch repeats seeds 2000–2029 with a fresh context per attempt. Only finished batches qualify. Highest mean shaped reward wins. Ties use success rate, mean sparse reward, then mean penalized reward. An exact tie goes to the earlier batch.</p>
+<script>
+const el=id=>document.getElementById(id),fmt=x=>x==null?'—':x.toFixed(3),dir=i=>'batch-'+String(i).padStart(2,'0')+'/';
+const titles=['Short baseline','Full task guidance','One active arm','Stable release','Right first','Left first','Protect both bottles'];
+let previous='';
+async function get(path){const res=await fetch(path,{cache:'no-store'});if(!res.ok)throw Error(path);return res.json()}
+async function update(){
+ try{
+ const d=await get('summary.json'), path=dir(d.active), b=d.batches[d.active-1], n=d.completed;
+ el('status').textContent=d.status+' · '+n+' / '+d.total+' saved';el('progress').value=n;
+ el('scores').hidden=!n;el('current').textContent='Batch '+d.active+' · '+titles[d.active-1];el('prompt').textContent=b.prompt;
+ const mins=n?Math.ceil(d.batches.reduce((v,r)=>v+r.wall_s,0)/n*(d.total-n)/60):0;
+ el('estimate').textContent=n&&mins?'Estimated remaining time '+Math.floor(mins/60)+' h '+mins%60+' min':'';
+ el('best').innerHTML=d.best?'<b>'+(n===210?'Winner':'Leading completed batch')+' · '+d.best.batch+' · '+fmt(d.best.mean_shaped)+'</b> · <a href="best_prompt.txt">Prompt</a> · <a href="'+dir(d.best.batch)+'">Rollouts</a>':'Waiting for a full batch';
+ if(previous!==n+'-'+d.active){
+ const open=[...document.querySelectorAll('details')].map(x=>x.open);el('table').replaceChildren();
+ for(const r of d.batches){
+ const tr=el('table').insertRow();if(r.batch===d.active)tr.className='active';
+ const cell=tr.insertCell();cell.innerHTML='<details><summary>'+r.batch+' · '+titles[r.batch-1]+'</summary><p></p></details>';cell.querySelector('p').textContent=r.prompt;cell.querySelector('details').open=!!open[r.batch-1];
+ if(r.batch<=d.active){const a=document.createElement('a');a.href=dir(r.batch);a.textContent='View rollouts';cell.append(a)}
+ for(const val of [r.completed,r.wins,r.completed?(100*r.success_rate).toFixed(1)+'%':'—',fmt(r.mean_shaped),fmt(r.mean_sparse),fmt(r.mean_penalized),r.zone_stops,r.clearance_stops])tr.insertCell().textContent=val;
+ }previous=n+'-'+d.active}
+ const live=await get(path+'progress.json');
+ el('feed').src=path+'live.jpg?t='+Date.now();
+ el('live').textContent=live.current?'Seed '+live.seed+' · '+live.seconds.toFixed(1)+' s · Shaped '+fmt(live.current.shaped)+' · Sparse '+fmt(live.current.sparse)+' · Penalized '+fmt(live.current.penalized):live.status;
+ el('err').textContent='';
+ }catch{el('err').textContent='Waiting for an update…'}finally{setTimeout(update,2500)}
+}update()
+</script></html>

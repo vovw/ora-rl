@@ -1,0 +1,41 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YAM · Roll and marker</title>
+<style>
+body{background:#101720;color:#e3ebf4;font:16px/1.5 system-ui;margin:3% auto;width:min(94%,1200px)}
+h1,h2{letter-spacing:-.035em;line-height:1.1}h1{font-size:clamp(30px,4vw,52px);margin:.25em 0}
+small{color:#74dccb;letter-spacing:.15em;font-weight:650}p{color:#b6c6d6}button,select,a{font:inherit;color:#86ead9;background:#1a2836;border:1px solid #436070;border-radius:8px;padding:7px 10px}a{text-decoration:none}
+section{display:grid;gap:4%;grid-template-columns:60% 36%;align-items:start}img,video{width:100%;border-radius:10px;display:block}
+label,aside{display:block;margin-bottom:1em}b{color:#82e4ce}article{border-top:1px solid #344557;padding:13px 0}.pair{display:flex;justify-content:space-around;margin-bottom:.5em}hr{margin:2em 0;border:0;border-top:1px solid #354250}
+@media(max-width:760px){section{display:block}aside{margin-top:1em}}
+</style>
+<small>ORA / MUJOCO &nbsp; · &nbsp; YAM_ROLL_MARKER</small>
+<h1>Stand the roll. Insert the marker.</h1>
+<p>Training observations from the simulated D435 and both D405s. Each reset starts with the roll lying on its side.</p>
+<section><div><label>Scene &nbsp;<select onchange="document.getElementById('frame').src='seed-'+this.value+'.jpg'">
+<option value="0">0 · Episode 2 start</option><option>1</option><option>2</option><option>3</option><option>4</option><option>101</option><option>102</option></select></label>
+<img id="frame" src="seed-0.jpg" alt="Simulated top camera above left and right wrist views">
+<div class="pair"><span>Left wrist</span><span>Right wrist</span></div></div>
+<aside><h2>GRPO reward</h2><article><b>0.00 – 0.28</b><br>Approach, grip and rotate the roll.</article>
+<article><b>0.40</b><br>Release it upright for half a second.</article>
+<article><b>Up to 0.84</b><br>Grasp the marker, lift and align it, then lower an end into the opening.</article>
+<article><b>1.00</b><br>Both objects rest on the table with the marker inside, untouched by the grippers, for one second after the standing stage.</article>
+<p>Nonzero seeds vary each object by up to 25 mm per axis and 12° in yaw. Roll Ø85 mm · bore Ø45 mm · height 99 mm. Marker 140 mm including cap. Friction is estimated.</p>
+<a href="scene.zip">Download MuJoCo scene</a></aside></section>
+<hr><h2>Episode 2 · Contact comparison</h2>
+<div class="pair"><strong>Recorded hardware</strong><strong>MuJoCo replay</strong></div>
+<video id="replay" controls muted playsinline preload="metadata" poster="start.jpg" src="match.mp4"></video>
+<div id="chapters" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px"></div>
+<script>
+const replay=document.querySelector('#replay');
+for (const [time,label] of [[2,'Roll grasp'],[15,'Approach'],[17,'First contact'],[26.5,'Marker pickup'],[29,'Carry'],[32,'Release']]){
+ const b=document.createElement('button');
+ b.textContent=time+' s · '+label;
+ b.style.cursor='pointer';
+ b.onclick=()=>{replay.currentTime=time;replay.play()};
+ document.querySelector('#chapters').appendChild(b);
+}
+</script>
+<p>The arm joints follow Episode 2 at the recording’s 30 fps. Simulated fingers track measured openings under contact forces. Both objects move freely.</p>
+<p><b>Marker pickup</b> · Both fingertips hold the lifted marker for about 4.3 seconds. It lands outside the roll. The release path differs from hardware.</p>
+<p><b>Roll grasp</b> · The roll stands but lands about 7 cm from the recorded position. The simulated right jaw gap averages 21 mm during the grasp versus 60 mm on hardware. Finger overlap with the rigid paper model is excessive. This fitted replay does not establish transfer accuracy.</p>
+</html>

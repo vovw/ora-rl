@@ -43,6 +43,14 @@ import torch
 import websockets
 from PIL import Image
 
+from ora.sim.abc.bottle_reward import TASK as BOTTLE_TASK
+from scripts.real2sim.two_bottle_reward import TASK as YAM_TASK
+from scripts.real2sim.roll_reward import TASK as ROLL_TASK
+from scripts.real2sim.uncap_reward import TASK as UNCAP_TASK
+from scripts.real2sim.cube_reward import TASK as CUBE_TASK
+from scripts.real2sim.sponge_reward import TASK as SPONGE_TASK
+
+
 from modal_dev.rl.types import (
     EpisodeTrajectory,
     TurnRecord,
@@ -58,6 +66,7 @@ from modal_dev.runtime import (
     wait_for_tcp,
 )
 
+YAM_ADAPTERS = {YAM_TASK: "yam_bottles", ROLL_TASK: "yam_roll_marker", UNCAP_TASK: "yam_uncap_sort", CUBE_TASK: "yam_cube_stack", SPONGE_TASK: "yam_sponge"}
 logger = logging.getLogger("ora-rl-rollout")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -562,23 +571,25 @@ class StationPool:
 
     def start(self) -> list[int]:
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        ws = Path(WORKSPACE_DIR) if Path(WORKSPACE_DIR).is_dir() else REPO_ROOT
+        ws = Path(WORKSPACE_DIR) if (Path(WORKSPACE_DIR) / "ora/playground/station_server.py").is_file() else REPO_ROOT
         abc_py = os.environ.get("ABC_SIM_PYTHON", f"{OPT_ABC_SIM_VENV}/bin/python")
         abc_rigor = OPT_ABC_RIGOR_DIR if Path(OPT_ABC_RIGOR_DIR).is_dir() else str(ws / "ora/external/abc-rigor")
         sim_env = self._build_station_env(ws, abc_rigor)
+        sim_env["ORA_SETTLED_BOTTLES"] = "1"
 
-        # Ensure mjshare scene cache is built once before stations start.
-        subprocess.run(
-            [
-                abc_py,
-                "-c",
-                f"import sys; sys.path.insert(0, {str(ws / 'ora/playground/stations')!r}); "
-                "import scene_cache; scene_cache._share()",
-            ],
-            cwd=ws,
-            env=sim_env,
-            check=True,
-        )
+        if self.task not in YAM_ADAPTERS:
+            # Ensure mjshare scene cache is built once before stations start.
+            subprocess.run(
+                [
+                    abc_py,
+                    "-c",
+                    f"import sys; sys.path.insert(0, {str(ws / 'ora/playground/stations')!r}); "
+                    "import scene_cache; scene_cache._share()",
+                ],
+                cwd=ws,
+                env=sim_env,
+                check=True,
+            )
 
         self.ports = _find_free_ports(self.num_stations, base_port=self.base_port)
         fail_patterns = (
@@ -609,7 +620,7 @@ class StationPool:
                     "--variant",
                     "abc_crank",
                     "--adapter",
-                    "abc_da",
+                    YAM_ADAPTERS.get(self.task, "abc_da"),
                     "--task",
                     self.task,
                     "--seed",
@@ -728,6 +739,22 @@ async def run_episode(
     from ora.sim.abc.tasks.eval_defaults import resolve_prompt
 
     t_start = time.monotonic()
+    live = None
+    if task == SPONGE_TASK and os.getenv("ORA_SPONGE_LIVE") and os.getenv("ORA_BOTTLE_TRACES"):
+        live = Path(os.environ["ORA_BOTTLE_TRACES"]).parent / "live"
+        live.mkdir(exist_ok=True)
+        live = live / f"{seed}-{rollout_idx}"
+
+    def publish(chunks, metrics, status):
+        if live is None:
+            return
+        data = dict(seed=seed, attempt=rollout_idx, chunks=chunks, seconds=round(time.monotonic()-t_start, 2),
+                    score=metrics.get("reward", 0), balls=metrics.get("balls_inside", 0),
+                    success=bool(metrics.get("success")), status=status, trace=metrics.get("trace"))
+        live.with_suffix(".tmp").write_text(json.dumps(data))
+        live.with_suffix(".tmp").replace(live.with_suffix(".json"))
+
+    publish(0, {}, "running")
     sid = f"rl-{task[:18]}-s{seed}-r{rollout_idx}-{uuid.uuid4().hex[:6]}"
     session = RlEngineSession(
         engine=engine,
@@ -777,6 +804,10 @@ async def run_episode(
             async def plan_next_action(capture_msg: dict[str, Any]) -> tuple[np.ndarray, TurnRecord] | None:
                 nonlocal obs_seq, termination_reason
                 images = _decode_station_images(capture_msg["images"])
+                if live is not None and chunks_done % 6 == 0:
+                    preview = Image.fromarray(images[0]).resize((480, 270))
+                    preview.save(live.with_suffix(".part"), "JPEG", quality=82)
+                    live.with_suffix(".part").replace(live.with_suffix(".jpg"))
                 state = _from_nd(capture_msg["state"]).astype(np.float32, copy=False)
 
                 reasoning_streak = 0
@@ -835,7 +866,7 @@ async def run_episode(
                     "actions": _to_nd(np.asarray(actions, dtype=np.float32)),
                     "speed": 1.0,
                 }
-                if is_last:
+                if is_last or task in YAM_ADAPTERS:
                     msg["capture"] = JPEG_QUALITY
                 else:
                     msg["pipeline"] = JPEG_QUALITY
@@ -865,14 +896,28 @@ async def run_episode(
                     clean_m = {k: v for k, v in m.items() if not isinstance(v, (list, dict))}
                     if not stop_tracker.triggered:
                         final_metrics = clean_m
+                    if chunks_done % 6 == 0:
+                        publish(chunks_done, clean_m, "running")
+                    if "settled_bottles" in clean_m and chunks_done % 50 == 0:
+                        logger.info("%s chunk=%d settled=%d reward=%s", sid, chunks_done, clean_m["settled_bottles"], clean_m.get("reward"))
                     rec = action_turns_by_pilot_id.get(str(msg["id"]))
                     if rec is not None:
                         rec.step_metrics = dict(clean_m)
-                    if not draining and stop_tracker.observe(clean_m):
+                    if task in (UNCAP_TASK, CUBE_TASK, SPONGE_TASK) and clean_m.get("arm_clearance_stop") and not draining:
+                        termination_reason = "arm_clearance"
+                        draining = True
+                        await st.send(msgpack.packb({"type": "drain", "id": "drain"}))
+                    elif not draining and stop_tracker.observe(clean_m):
                         termination_reason = "success"
                         draining = True
                         final_metrics = stop_tracker.resolve_final_metrics(clean_m)
                         await st.send(msgpack.packb({"type": "drain", "id": "drain"}))
+
+                    # Match the 4090 evaluator: plan from the post-action state with no pipeline delay.
+                    elif task in YAM_ADAPTERS and chunks_sent < max_chunks and not draining:
+                        planned = await plan_next_action(msg)
+                        if planned is not None:
+                            await send_execute(*planned)
 
             if not final_metrics:
                 cf = await call({"type": "capture", "id": "cf", "quality": 50})
@@ -883,7 +928,12 @@ async def run_episode(
 
     final_metrics = stop_tracker.resolve_final_metrics(final_metrics)
     success = stop_tracker.resolve_success(final_metrics, termination_reason)
-    reward = 1.0 if success else 0.0
+    if task in (BOTTLE_TASK, YAM_TASK) and "settled_bottles" not in final_metrics:
+        raise RuntimeError("Missing per-bottle dwell metrics from the simulation station")
+    if task in (ROLL_TASK, UNCAP_TASK, CUBE_TASK, SPONGE_TASK) or "settled_bottles" in final_metrics:
+        reward = float(final_metrics["reward"])
+    else:
+        reward = 1.0 if success else 0.0
     elapsed = time.monotonic() - t_start
 
     traj = EpisodeTrajectory(
@@ -905,6 +955,7 @@ async def run_episode(
         elapsed_seconds=round(elapsed, 3),
     )
     traj.validate()
+    publish(chunks_done, dict(final_metrics, success=success), termination_reason)
     return traj
 
 
@@ -995,6 +1046,8 @@ def collect_rollout_batch(args: argparse.Namespace) -> dict[str, Any]:
 
     seeds = _parse_seeds(args.seeds)
     tasks = _parse_tasks(getattr(args, "tasks", None), getattr(args, "task", None))
+    if set(tasks).intersection(YAM_ADAPTERS) and len(tasks) > 1:
+        raise ValueError("Run the YAM simulator separately from ABC tasks")
     sampling_cfg = RolloutSamplingCfg(
         route_temperature=args.route_temperature,
         route_top_k=args.route_top_k,
@@ -1053,7 +1106,9 @@ def collect_rollout_batch(args: argparse.Namespace) -> dict[str, Any]:
 
         async def _run_workers() -> None:
             queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
-            for job in jobs:
+            # Spread the first wave across scenes, keeping group and policy seeds intact.
+            order = sorted(jobs, key=lambda job: job["rollout_idx"]) if tasks == [SPONGE_TASK] else jobs
+            for job in order:
                 queue.put_nowait(job)
             prepare_lock = asyncio.Lock()
 
@@ -1095,6 +1150,9 @@ def collect_rollout_batch(args: argparse.Namespace) -> dict[str, Any]:
                                 "reward": traj.reward,
                                 "num_chunks": traj.num_chunks,
                                 "num_turns": len(traj.turns),
+                                "peak_context_tokens": max(
+                                    (t.resident_before + len(t.full_input_ids()) for t in traj.turns), default=0
+                                ),
                                 "num_policy_tokens": traj.num_policy_tokens,
                                 "termination_reason": traj.termination_reason,
                                 "elapsed_seconds": traj.elapsed_seconds,
@@ -1153,6 +1211,8 @@ def collect_rollout_batch(args: argparse.Namespace) -> dict[str, Any]:
             "tasks": tasks,
             "seeds": seeds,
             "group_size": int(args.group_size),
+            "max_context_tokens": args.max_context_tokens,
+            "peak_context_tokens": max((e["peak_context_tokens"] for e in episodes_meta), default=0),
             "num_episodes": n_eps,
             "num_success": n_success,
             "success_rate": round(n_success / max(1, n_eps), 4),

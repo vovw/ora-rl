@@ -314,6 +314,11 @@ class DaAbcStation:
             self.episode_done, self.task_success, self.underflows = False, False, 0
             self.stalls, self.stall_s = 0, 0.0
             self.rt = self.sim_clock == "realtime"  # the chosen clock, from this episode on
+            self.bottle_reward = None
+            if os.environ.get("ORA_SETTLED_BOTTLES") == "1":
+                from ora.sim.abc.bottle_reward import TASK, BottleReward
+                if self.task == TASK:
+                    self.bottle_reward = BottleReward(env.model)
             self.metrics = self._evaluate()
         # A randomized reset can recompile the scene. Rebuild the camera snapshot and renderers on the current model.
         import mujoco
@@ -376,6 +381,8 @@ class DaAbcStation:
     def _evaluate(self):
         r = self.env.evaluate_task()
         info = {} if r is None else r.to_info(squeeze=True)
+        if self.bottle_reward is not None:
+            info.update(self.bottle_reward.metrics())
         return {**info, "episode_done": getattr(self, "episode_done", False), "underflows": getattr(self, "underflows", 0),
                 "sim_clock": "realtime" if getattr(self, "rt", True) else "lockstep", "stalls": getattr(self, "stalls", 0),
                 "stall_s": round(getattr(self, "stall_s", 0.0), 3)}
@@ -428,6 +435,8 @@ class DaAbcStation:
                     self.jobs, self.pending, self.engine = {}, collections.deque(), None
                 t0 = env.data.time
                 _, _, terminated, truncated, info = env.step(canonical(self.hold), render_obs=False)
+                if self.bottle_reward is not None:
+                    self.bottle_reward.step(env.data, info["task_eval"])
                 if "task_success" in info:
                     self.task_success = bool(info["task_success"])
                 if (terminated or truncated) and not self.episode_done:  # the evaluator ended the episode (task_done)

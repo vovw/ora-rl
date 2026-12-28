@@ -1,0 +1,249 @@
+{
+  "base": {
+    "all": {
+      "n": 30,
+      "wins": 1,
+      "sr": 0.03333333333333333,
+      "strict_sr": 0.0,
+      "balls": 51,
+      "available": 135,
+      "placement_rate": 0.37555555555555553,
+      "temporal_reward": 0.2952380952380953,
+      "completion_s": 47.567,
+      "box_contact_rate": 0.8333333333333334,
+      "arm_stops": 2
+    },
+    "suites": {
+      "A": {
+        "n": 6,
+        "wins": 0,
+        "sr": 0.0,
+        "strict_sr": 0.0,
+        "balls": 9,
+        "available": 24,
+        "placement_rate": 0.375,
+        "temporal_reward": 0.2833333333333333,
+        "completion_s": null,
+        "box_contact_rate": 0.8333333333333334,
+        "arm_stops": 0
+      },
+      "B": {
+        "n": 6,
+        "wins": 0,
+        "sr": 0.0,
+        "strict_sr": 0.0,
+        "balls": 9,
+        "available": 24,
+        "placement_rate": 0.375,
+        "temporal_reward": 0.27499999999999997,
+        "completion_s": null,
+        "box_contact_rate": 1.0,
+        "arm_stops": 1
+      },
+      "C": {
+        "n": 3,
+        "wins": 0,
+        "sr": 0.0,
+        "strict_sr": 0.0,
+        "balls": 5,
+        "available": 12,
+        "placement_rate": 0.4166666666666667,
+        "temporal_reward": 0.3,
+        "completion_s": null,
+        "box_contact_rate": 0.6666666666666666,
+        "arm_stops": 0
+      },
+      "D": {
+        "n": 3,
+        "wins": 0,
+        "sr": 0.0,
+        "strict_sr": 0.0,
+        "balls": 3,
+        "available": 12,
+        "placement_rate": 0.25,
+        "temporal_reward": 0.18333333333333335,
+        "completion_s": null,
+        "box_contact_rate": 0.6666666666666666,
+        "arm_stops": 0
+      },
+      "E": {
+        "n": 3,
+        "wins": 1,
+        "sr": 0.3333333333333333,
+        "strict_sr": 0.0,
+        "balls": 6,
+        "available": 12,
+        "placement_rate": 0.5,
+        "temporal_reward": 0.4666666666666666,
+        "completion_s": 47.567,
+        "box_contact_rate": 1.0,
+        "arm_stops": 1
+      },
+      "F": {
+        "n": 3,
+        "wins": 0,
+        "sr": 0.0,
+        "strict_sr": 0.0,
+        "balls": 3,
+        "available": 15,
+        "placement_rate": 0.20000000000000004,
+        "temporal_reward": null,
+        "completion_s": null,
+        "box_contact_rate": 0.6666666666666666,
+        "arm_stops": 0
+      },
+      "G": {
+        "n": 3,
+        "wins": 0,
+        "sr": 0.0,
+        "strict_sr": 0.0,
+        "balls": 6,
+        "available": 18,
+        "placement_rate": 0.3333333333333333,
+        "temporal_reward": null,
+        "completion_s": null,
+        "box_contact_rate": 0.6666666666666666,
+        "arm_stops": 0
+      },
+      "H": {
+        "n": 3,
+        "wins": 0,
+        "sr": 0.0,
+        "strict_sr": 0.0,
+        "balls": 10,
+        "available": 18,
+        "placement_rate": 0.5555555555555555,
+        "temporal_reward": null,
+        "completion_s": null,
+        "box_contact_rate": 1.0,
+        "arm_stops": 0
+      }
+    }
+  },
+  "update6": {
+    "all": {
+      "n": 30,
+      "wins": 3,
+      "sr": 0.1,
+      "strict_sr": 0.03333333333333333,
+      "balls": 59,
+      "available": 135,
+      "placement_rate": 0.45722222222222225,
+      "temporal_reward": 0.438095238095238,
+      "completion_s": 37.010999999999996,
+      "box_contact_rate": 0.8,
+      "arm_stops": 1
+    },
+    "suites": {
+      "A": {
+        "n": 6,
+        "wins": 1,
+        "sr": 0.16666666666666666,
+        "strict_sr": 0.16666666666666666,
+        "balls": 12,
+        "available": 24,
+        "placement_rate": 0.5,
+        "temporal_reward": 0.40833333333333327,
+        "completion_s": 49.8,
+        "box_contact_rate": 0.8333333333333334,
+        "arm_stops": 0
+      },
+      "B": {
+        "n": 6,
+        "wins": 1,
+        "sr": 0.16666666666666666,
+        "strict_sr": 0.0,
+        "balls": 14,
+        "available": 24,
+        "placement_rate": 0.5833333333333334,
+        "temporal_reward": 0.46666666666666673,
+        "completion_s": 31.8,
+        "box_contact_rate": 0.8333333333333334,
+        "arm_stops": 0
+      },
+      "C": {
+        "n": 3,
+        "wins": 1,
+        "sr": 0.3333333333333333,
+        "strict_sr": 0.0,
+        "balls": 9,
+        "available": 12,
+        "placement_rate": 0.75,
+        "temporal_reward": 0.65,
+        "completion_s": 29.433,
+        "box_contact_rate": 1.0,
+        "arm_stops": 0
+      },
+      "D": {
+        "n": 3,
+        "wins": 0,
+        "sr": 0.0,
+        "strict_sr": 0.0,
+        "balls": 5,
+        "available": 12,
+        "placement_rate": 0.4166666666666667,
+        "temporal_reward": 0.3333333333333333,
+        "completion_s": null,
+        "box_contact_rate": 1.0,
+        "arm_stops": 1
+      },
+      "E": {
+        "n": 3,
+        "wins": 0,
+        "sr": 0.0,
+        "strict_sr": 0.0,
+        "balls": 5,
+        "available": 12,
+        "placement_rate": 0.4166666666666667,
+        "temporal_reward": 0.3333333333333333,
+        "completion_s": null,
+        "box_contact_rate": 0.6666666666666666,
+        "arm_stops": 0
+      },
+      "F": {
+        "n": 3,
+        "wins": 0,
+        "sr": 0.0,
+        "strict_sr": 0.0,
+        "balls": 4,
+        "available": 15,
+        "placement_rate": 0.26666666666666666,
+        "temporal_reward": null,
+        "completion_s": null,
+        "box_contact_rate": 0.3333333333333333,
+        "arm_stops": 0
+      },
+      "G": {
+        "n": 3,
+        "wins": 0,
+        "sr": 0.0,
+        "strict_sr": 0.0,
+        "balls": 4,
+        "available": 18,
+        "placement_rate": 0.2222222222222222,
+        "temporal_reward": null,
+        "completion_s": null,
+        "box_contact_rate": 0.6666666666666666,
+        "arm_stops": 0
+      },
+      "H": {
+        "n": 3,
+        "wins": 0,
+        "sr": 0.0,
+        "strict_sr": 0.0,
+        "balls": 6,
+        "available": 18,
+        "placement_rate": 0.3333333333333333,
+        "temporal_reward": null,
+        "completion_s": null,
+        "box_contact_rate": 1.0,
+        "arm_stops": 0
+      }
+    }
+  },
+  "paired": {
+    "base": 1,
+    "update6": 3,
+    "tie": 26
+  }
+}

@@ -1,0 +1,60 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ora · SpongeRL inference</title>
+<style>
+body{margin:auto;max-width:1240px;padding:3%;font:16px/1.5 system-ui;background:#101518;color:#eef2ee}a,strong{color:#ffda66}h1{margin:12px 0}p,small{color:#afbfbe}main{display:grid;grid-template-columns:1fr 1fr;gap:24px}video{width:100%;background:#182126;aspect-ratio:1280/1144}button{display:grid;grid-template-columns:1.2fr repeat(3,1fr) 2fr;text-align:left;width:100%;padding:14px 8px;color:inherit;background:#1c2529;border:1px solid transparent;margin:4px 0;border-radius:6px;font:inherit;font-size:14px}button:not(:disabled){cursor:pointer}button:hover:not(:disabled),.on{border-color:#ffda66}button:disabled{color:#a3b0ae}#summary{font-size:20px}nav{display:flex;gap:16px;flex-wrap:wrap}@media(max-width:860px){main{display:flex;flex-direction:column}button{font-size:13px}}
+</style>
+<a href="/">← Hardware replays</a>
+<h1>Ora · Four sponge balls</h1><strong id="summary">Connecting…</strong>
+<p id="live"></p>
+<main><section><video controls playsinline preload="metadata"></video><nav></nav><p id="detail"></p></section>
+<section><button disabled><span>Episode</span><span>Inside</span><span>Final</span><span>Peak</span><span>Stop reason</span></button><div id="rows"></div>
+<p><span id="layouts">01–05 use recorded starting layouts. 06–10 vary the ball positions and rotations.</span> Each trial starts with fresh context. Videos appear after rendering.</p></section></main>
+<small id="prompt"></small>
+<script>
+const batches=[['inference',1,10],['randomized',11,20],['batch40',31,10],['stable',31,5],['stable50',41,10],['fixed60',51,10]]
+const [section,first,total]=batches.find(([name])=>location.pathname.startsWith('/'+name+'/'))||batches[0]
+const el=s=>document.querySelector(s),ready=new Set()
+if(first>1)el('#layouts').innerHTML='Each ball starts at a new position and rotation. <a href="layouts.csv">Starting coordinates (CSV)</a>'
+if(section==='fixed60'){
+ el('h1').textContent='SpongeRL · Fixed box and recovery'
+ el('#layouts').innerHTML+=' Up to 60 seconds. Low motion and early completion can trigger a fresh context without moving objects or restarting the clock.'
+}
+if(section==='stable50')el('h1').textContent='SpongeRL · Stabilized controller · 60 s limit'
+if(section==='stable'){
+ el('h1').textContent='SpongeRL · Controller test'
+ el('#layouts').innerHTML='Same starts as episodes 31–35. Current observation, joint 4 damping 1.0, limited arm commands, 60 s maximum. <a href="/batch40/">Original replays</a>'
+}
+for(const [name,start,size] of batches)if(name!==section)el('h1').insertAdjacentHTML('beforebegin',' · <a href="/'+name+'/">'+(name==="stable"?"Controller test ":"Episodes ")+start+'–'+(start+size-1)+'</a>')
+let selected=0,results=[]
+function select(n){
+ const r=results[n-first],base='ep-'+n+'/',v=el('video')
+ selected=n;v.poster=base+'cameras.jpg';v.src=base+'cameras.mp4'
+ el('nav').innerHTML=['cameras','top','left_wrist','right_wrist'].map(k=>'<a href="'+base+k+'.mp4">'+k.replace('_',' ')+'</a>').join('')
+ el('#detail').textContent='Episode '+n+' · Trial '+r.trial+' · '+r.sim_seconds+' s simulated · '+r.box_touch_ticks+' control ticks with box contact · '+r.both_hands_ticks+' ticks with both hands touching balls'
+ if(r.recoveries)el('#detail').textContent+=' · Retries '+(r.recoveries.map(e=>e.seconds.toFixed(1)+' s ('+e.reason.replaceAll('_',' ')+')').join(', ')||'none')
+ highlight()
+}
+function highlight(){document.querySelectorAll('#rows button').forEach((b,i)=>b.classList.toggle('on',selected===i+first))}
+async function refresh(){
+ try{
+ const get=async url=>{const r=await fetch(url,{cache:'no-store'});if(r.status===404)return [];return r.json()}
+ const p=await get('progress.json');results=await get('results.json')
+ const paused=p.stop==='disconnected'
+ const n=results.length,w=results.filter(r=>r.success).length
+ el('#summary').textContent=n+'/'+total+' complete · '+w+' full successes'+(n?' · '+Math.round(100*w/n)+'% success · '+(results.reduce((s,r)=>s+r.reward,0)/n).toFixed(2)+' mean final reward':'')
+ el('#live').textContent=n===total?'All trials finished':paused?'Bridge disconnected during episode '+p.episode+' · Incomplete attempt excluded':'Latest update · Episode '+p.episode+' · '+p.sim_seconds+' s simulated · '+p.count+'/4 inside · '+p.peak+' peak'+(p.recoveries?' · '+p.recoveries.length+' retries':'')
+ el('#prompt').textContent='Prompt · '+p.prompt
+ for(const r of results)if(!ready.has(r.episode)&&(await fetch('ep-'+r.episode+'/cameras.mp4',{method:'HEAD',cache:'no-store'})).ok)ready.add(r.episode)
+ el('#rows').replaceChildren()
+ for(let i=first;i<first+total;i++){
+ const r=results[i-first],b=document.createElement('button')
+ b.disabled=!ready.has(i);b.onclick=()=>select(i)
+ for(const val of [String(i).padStart(2,'0'),r?r.count+'/4':'—',r?.reward??'—',r?.peak??'—',r?r.stop.replaceAll('_',' '):i===p.episode?(paused?'paused':'running'):'queued']){
+ const span=document.createElement('span');span.textContent=val;b.append(span)}
+ el('#rows').append(b)}
+ if(!selected&&ready.size)select([...ready][0]);highlight()
+ }catch(e){el('#live').textContent='Waiting for connection…'}
+ if(ready.size<total)setTimeout(refresh,4000);if((paused||ready.size===total)&&!el('#csv')){const a=document.createElement('a');a.href='summary.csv';a.id='csv';a.textContent='Download trial metrics (CSV)';el('main').after(a)}
+}
+refresh()
+</script></html>

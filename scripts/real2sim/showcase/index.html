@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SpongeBench-30 · Ora and SpongeRL</title>
+<style>
+*{box-sizing:border-box}
+:root{color:#191b1d;background:white;font:15px/1.45 "Helvetica Neue",Arial,sans-serif;--line:#e3e5e7;--soft:#60676d;--green:#13674a;font-variant-numeric:tabular-nums}
+body{max-width:1180px;margin:0 auto;padding:0 36px 44px}
+header,nav,.row,.bar,.control,.title,footer,.scene,summary{display:flex;align-items:center;gap:16px}
+header,footer,.bar,.title,.row{justify-content:space-between}
+header{height:70px;border-bottom:1px solid var(--line);font-size:14px}
+.brand{display:flex;gap:9px;align-items:center;font-size:18px;letter-spacing:-.6px;font-weight:650}
+a,button,select,input{color:inherit;font:inherit;cursor:pointer}
+a{text-decoration:none}a:hover{text-decoration:underline;text-underline-offset:4px}
+button,select{border:0;background:none;padding:0}
+button:hover,select:hover{color:#58636b}
+button:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid #3372cc;outline-offset:4px}
+h1{font-size:clamp(33px,4.3vw,52px);font-weight:550;letter-spacing:-.055em;line-height:1.12;margin:0 0 10px}
+h2{letter-spacing:-.035em;font-size:23px;font-weight:550;margin:0}
+h3{font-weight:600;letter-spacing:-.03em;margin:0;font-size:19px}
+p{margin:0;color:var(--soft)}
+.intro{padding:36px 0 29px;align-items:center;gap:25px}
+.intro p{font-size:16px;max-width:540px}
+table{border-collapse:collapse;font-size:14px;white-space:nowrap}
+td,th{text-align:right;padding:5px 0 5px 27px;font-weight:500}
+td:first-child,th:first-child{text-align:left;padding-left:0}
+th{font-size:13px;color:var(--soft)}td{border-top:1px solid var(--line)}
+td:last-child{font-weight:650}
+.bar{border-bottom:1px solid var(--line);gap:10px}
+.tabs{gap:26px}
+.tabs button{font-size:16px;color:var(--soft);padding:12px 0;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button[aria-pressed=true]{color:#111;border-color:#151719;font-weight:600}
+.tabs span{font-size:13px;margin-left:4px;color:var(--soft);font-weight:400}
+select{font-size:14px;padding:6px 4px}
+.scene{gap:9px}.scene button{font-size:23px;line-height:1;width:28px;height:32px;border-radius:6px}.scene button:hover{background:#f3f4f5}
+#layout{font-size:14px;color:var(--soft)}
+#pick{font-weight:600}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.title{padding:19px 0 10px;gap:4px}
+.title small,.sub{font-size:13px;color:var(--soft)}
+.outcome{font-size:14px;white-space:nowrap}
+.win{color:var(--green);font-weight:600}
+.frame{position:relative;aspect-ratio:16/9;overflow:hidden;border-radius:10px;background:#f2f3f4;cursor:pointer}
+video{display:block;position:absolute;height:auto;width:133.33333%;left:-16.666667%;top:0;aspect-ratio:1280/900}
+[data-cam=all] .frame{aspect-ratio:1280/900}
+[data-cam=all] video{width:100%;left:0}
+[data-cam=left] video,[data-cam=right] video{width:200%;top:-150%;left:0}
+[data-cam=right] video{left:-100%}
+.live{position:absolute;bottom:10px;left:10px;background:#171717c9;color:white;border-radius:5px;font-size:12px;padding:4px 8px;pointer-events:none}
+.control{margin:14px 0 8px;gap:15px}
+#play{display:grid;place-items:center;color:white;background:#16181a;border-radius:50%;width:39px;height:39px;flex-shrink:0}
+#play:hover{background:#393e41}
+#play svg{width:18px;height:18px;fill:currentColor}
+input{accent-color:#222;flex:1;min-width:30px;height:5px;margin:0}
+#clock{font-size:13px;white-space:nowrap}
+#speed{font-size:14px}
+#note,#error{font-size:14px}#error{color:#a02312}
+#traces,section.lower{margin-top:26px;padding-top:22px;border-top:1px solid var(--line)}
+.transcript{margin-top:12px;max-height:235px;overflow:auto;scrollbar-width:thin}
+.turn{display:flex;text-align:left;gap:12px;align-items:baseline;font-size:14px;line-height:1.5;width:100%;color:#555e63;border-left:3px solid transparent;padding:10px 12px;overflow-wrap:anywhere}
+.turn:hover{background:#f5f6f7}
+.turn.active{background:#fffae6;border-left-color:#efc132;color:#141518}
+.turn time{flex-shrink:0;font-size:12px;font-weight:600}
+.files{margin-top:9px;font-size:13px;color:var(--soft)}
+#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:12px;margin-top:15px}
+.tile{position:relative;border:1px solid var(--line);border-radius:7px;padding:11px;text-align:left}
+.tile strong{display:block;font-weight:600;margin-bottom:6px}.tile span{font-size:13px;color:#4f5659}
+.tile[aria-current=true]{border-color:#222;box-shadow:inset 0 0 0 1px #222}
+.tile:hover{background:#f8f9fa}
+details{border-top:1px solid var(--line);margin-top:30px;padding-top:19px}
+summary{cursor:pointer;font-weight:600;font-size:17px;justify-content:space-between}
+summary:after{content:"+";font-size:22px}details[open] summary:after{content:"−"}
+details p{max-width:800px;margin-top:15px}
+footer{margin-top:32px;color:var(--soft);font-size:13px;flex-wrap:wrap}
+[hidden]{display:none!important}
+@media(max-width:900px){body{padding:0 20px 32px}.intro{flex-direction:column;align-items:start;padding:24px 0 14px;gap:14px}.intro p{max-width:none}table{width:100%}.title small,#layout{display:none}.pair{gap:12px}}
+@media(max-width:650px){body{padding:0 13px 24px}header{height:56px;font-size:13px}.brand{font-size:16px}header nav{gap:12px}.intro p{font-size:14px}.tabs{gap:16px}.tabs button{font-size:15px}.tabs span{display:none}.bar{flex-wrap:wrap;gap:4px}.scene{gap:1px}.scene button{width:20px}.pair{gap:8px}.title{align-items:start;flex-direction:column;padding-top:13px;gap:1px}h3{font-size:16px}.outcome,.sub,.files{font-size:12px}.live{font-size:10px;left:4px;bottom:4px;padding:2px 5px}.frame{border-radius:6px}.control{gap:7px;flex-wrap:wrap}#play{width:32px;height:32px}#clock{font-size:11px}#cam,#speed{font-size:12px;padding:5px 0}.turn{flex-direction:column;gap:3px;padding:8px;font-size:13px}#traces h2,h2{font-size:20px}#traces .row{align-items:start;flex-wrap:wrap;gap:4px}td,th{padding-left:9px;font-size:13px}#grid{grid-template-columns:repeat(3,1fr);gap:8px}.tile{padding:8px}.files nav{gap:10px}}
+</style></head>
+<body>
+<header><div class="brand"><svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="#ffda3e"/><g fill="#1b1b1b"><ellipse cx="11" cy="12" rx="1.5" ry="2.7"/><ellipse cx="21" cy="12" rx="1.5" ry="2.7"/></g><path d="M8 18.5 Q16 30 24 18.5" fill="none" stroke="#1b1b1b" stroke-width="2.2" stroke-linecap="round"/></svg>SpongeBench-30</div><nav><a href="#method" id="how">Method</a><a href="https://huggingface.co/Dimios45/spongerl" target="_blank" rel="noopener">Model ↗</a></nav></header>
+<main>
+<div class="row intro"><div><h1>Ora vs. SpongeRL</h1><p>Can the robot get every ball into the box? Compare base Ora with the same policy after six GRPO updates.</p></div>
+<table aria-label="Successful trials"><thead><tr><th>Success</th><th>Base Ora</th><th>SpongeRL</th></tr></thead><tbody><tr><td>Simulation</td><td>1/30 · 3.3%</td><td>3/30 · 10%</td></tr><tr><td>Real world</td><td>2/5 · 40%</td><td>4/5 · 80%</td></tr></tbody></table></div>
+<div class="bar"><nav class="tabs"><button id="sim" aria-pressed="true">Simulation <span>30</span></button><button id="real" aria-pressed="false">Real world <span>5</span></button></nav>
+<div class="scene"><span id="layout"></span><button id="prev" aria-label="Previous pair">‹</button><select id="pick" aria-label="Select a pair"></select><button id="next" aria-label="Next pair">›</button></div></div>
+<div id="players" class="pair" data-cam="top"></div>
+<div class="control"><button id="play" aria-label="Play both videos"></button><span id="clock">0:00 / 1:00</span><input type="range" aria-label="Playback position" id="seek" step=".01" min="0" max="60" value="0"><select id="speed" aria-label="Playback speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select><select id="cam" aria-label="Camera view"><option value="top">Top camera</option><option value="left">Left wrist</option><option value="right">Right wrist</option><option value="all">All cameras</option></select></div>
+<p id="error" role="alert"></p><p id="note"></p>
+<section id="traces"><div class="row"><h2>Ora’s text traces</h2><span class="sub">Select a line to jump to that moment in both videos.</span></div><div class="pair" id="logs"></div></section>
+<section class="lower"><div class="row"><h2 id="gridTitle"></h2><select id="filter" aria-label="Filter pairs"></select></div><p id="key" class="sub"></p><div id="grid"></div></section>
+<details id="method"><summary>How the comparison works</summary>
+<p><b>Task prompt</b><br>“pick up the sponge ball lift it up nicely then drop it in the box and make sure you use only 1 hand at a time and do not touch the box”</p>
+<p><b>Simulation</b><br>Each policy ran once on each of 30 MuJoCo layouts with four to six balls. Both used the same starts, an anchored box, recorded hardware delay schedules, and a 60-second limit. The RTX 4090 served FP8 models with a fresh 65,536-token context per episode. A scene seed fixes the layout. Model sampling can still change the outcome.</p>
+<p>Success means all balls were released and inside at the end. Strict success also requires no detected box contact or simultaneous two-hand ball contact. Base Ora achieved 0 strict successes and SpongeRL achieved 1. Across all trials, base Ora placed 51 of 135 balls and SpongeRL placed 59. SpongeRL placed more balls in 13 scenes, base Ora in 11, and they tied in 6.</p>
+<p>For four balls, placements earn 0.15 each, or 0.20 by 15, 30, 45 and 60 seconds respectively. The fourth on-time ball adds a further 0.20. Only balls still inside count. Larger sets use the fraction placed. Mean four-ball reward was 0.295 for base Ora and 0.438 for SpongeRL.</p>
+<p><b>Hardware</b><br>Two I2RT YAM arms started at Ora Home. The D435 overhead camera and two D405 wrist cameras recorded five attempts per model. The operator recreated similar layouts by hand and labeled each outcome. Nine attempts ended by manual stop and one reached the time limit. Playback follows recorded command timing. The physical box could move.</p>
+<p>These small samples describe the recorded trials. Different scoring and imperfectly matched starts limit comparisons between simulation and hardware. Model text describes intentions and may disagree with the video. The display omits bounding-box markup. Raw simulation JSONL files preserve the emitted text.</p>
+</details>
+</main>
+<footer><span>Dimios45 · SpongeRL</span><nav><a href="paired.csv" download>Simulation CSV ↓</a><a href="https://huggingface.co/spaces/Dimios45/SpongeBench-30/tree/main" target="_blank" rel="noopener">Files ↗</a></nav></footer>
+<script src="app.js"></script></body></html>

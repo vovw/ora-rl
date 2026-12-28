@@ -1,0 +1,10 @@
+{
+  "table": {"center_xy_mm": [600, 0], "size_xyz_mm": [595, 1300, 30], "surface_z_mm": 750, "color": "#b6ada0"},
+  "box": {"xy_mm": [135, 0], "yaw_deg": 0, "inside_xyz_mm": [230, 345, 145], "wall_mm": 5, "mass_g": 260, "color": "#ba804f"},
+  "bottles": [
+    {"xy_mm": [-105, 400], "yaw_deg": 15, "length_mm": 184, "diameter_mm": 54, "mass_g": 15, "color": "#a4d7b0", "cap": "#338653"},
+    {"xy_mm": [-95, -365], "yaw_deg": 165, "length_mm": 184, "diameter_mm": 54, "mass_g": 15, "color": "#9ab9f4", "cap": "#254fa9"},
+    {"xy_mm": [100, 315], "yaw_deg": -10, "length_mm": 184, "diameter_mm": 54, "mass_g": 15, "color": "#e1eded", "cap": "#318259"},
+    {"xy_mm": [88, -330], "yaw_deg": 45, "length_mm": 184, "diameter_mm": 54, "mass_g": 15, "color": "#ffc88d", "cap": "#cf7414"}
+  ]
+}

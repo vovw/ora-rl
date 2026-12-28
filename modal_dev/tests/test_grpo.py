@@ -1173,7 +1173,7 @@ def test_train_eval_command_uses_official_sim_decode_and_no_stop_on_success(tmp_
 
     from modal_dev.rl import rollout, train
 
-    args = train.build_parser().parse_args(["--run-name", "plates-test"])
+    args = train.build_parser().parse_args(["--run-name", "plates-test", "--eval-max-chunks", "270"])
     assert args.max_context_tokens == 65536
     assert math.isclose(args.mem_fraction, 0.78, rel_tol=1e-6)
     assert args.success_hold_chunks == 5
@@ -1198,6 +1198,7 @@ def test_train_eval_command_uses_official_sim_decode_and_no_stop_on_success(tmp_
     )
     assert "--no-stop-on-success" in eval_cmd
     parsed_eval = rollout.build_arg_parser().parse_args(eval_cmd[3:])
+    assert parsed_eval.max_chunks == 270 and args.max_chunks == 250
     assert parsed_eval.stop_on_success is False
     assert math.isclose(parsed_eval.action_temperature, 0.05, rel_tol=1e-6)
     assert parsed_eval.action_top_k == 25
@@ -1407,3 +1408,155 @@ def test_grpo_cli_merge_only_args():
     assert parsed.base_checkpoint == Path("/vol/models/policy")
     assert parsed.adapter_in == Path("/vol/outputs/rl/run1/iter-0001/adapter")
     assert parsed.merge_out_dir == Path("/tmp/eval_merged_ckpt")
+
+
+def test_bottle_advantages_use_final_settled_count():
+    episodes = []
+    for n, reward in enumerate([0.0, 0.2, 0.4, 0.6, 1.0]):
+        ep = _make_episode(task="throw_plastic_bottles_in_bin", rollout_idx=n,
+                           reward=reward, success=n == 4)
+        ep.metrics["settled_bottles"] = n
+        ep.turns[0].step_metrics["progress"] = 1.0
+        episodes.append(ep)
+    for mode in ("raw", "shaped"):
+        advantages, stats = grpo.compute_group_advantages(episodes, reward_mode=mode)
+        assert stats["rewards"] == [0.0, 0.2, 0.4, 0.6, 1.0]
+        assert np.all(np.diff(advantages) > 0)
+
+
+def test_suffix_logits_same_scores_gradients_and_cache(monkeypatch):
+    class SuffixLM(_TinyHybridCausalLM):
+        def forward(self, inputs_embeds, position_ids, logits_to_keep=0, **kwargs):
+            result = super().forward(inputs_embeds=inputs_embeds, position_ids=position_ids, **kwargs)
+            result.logits = result.logits[:, -logits_to_keep:]
+            return result
+
+    model = SuffixLM(vocab_size=24, hidden_size=16)
+    scorer = grpo.ProtocolLogprobScorer(_make_protocol())
+    ep = _make_episode()
+    for turn in ep.turns:
+        def run(full):
+            monkeypatch.setenv("ORA_FULL_LOGITS", str(full))
+            logits, cache = grpo.forward_turn(model, turn, image_token_id=ep.image_token_id, past_key_values=None,
+                                               logits_to_keep=grpo.turn_logits_to_keep(turn))
+            expected = len(turn.full_input_ids()) if full else 1 + len(turn.generated_ids) + len(turn.forced_suffix_ids)
+            assert logits.shape[1] == expected
+            lp, old, _ = scorer.score_turn(logits, turn)
+            grads = torch.autograd.grad(lp.sum(), (model.lm_head.weight, model.embed_tokens.weight))
+            return lp, old, *grads, cache.key_cache[0], cache.recurrent_states[0]
+
+        torch.testing.assert_close(run(0), run(1))
+
+
+def test_roll_marker_advantages_use_shaped_station_reward():
+    scores = [0.0, 0.12, 0.4, 0.6, 0.9, 1.0]
+    group = [
+        _make_episode(task="yam_roll_marker", rollout_idx=i, reward=r, success=r == 1.0)
+        for i, r in enumerate(scores)
+    ]
+    advantages, stats = grpo.compute_group_advantages(group, reward_mode="shaped")
+    assert stats["rewards"] == pytest.approx(scores)
+    assert np.all(np.diff(advantages) > 0)
+
+
+def test_cube_stack_advantages_use_shaped_station_reward():
+    scores = [0., .1, .35, .45, .8, .85, 1.]
+    group = [
+        _make_episode(task="yam_cube_stack", rollout_idx=i, reward=r, success=r == 1.0)
+        for i, r in enumerate(scores)
+    ]
+    advantages, stats = grpo.compute_group_advantages(group, reward_mode="shaped")
+    assert stats["rewards"] == pytest.approx(scores)
+    assert np.all(np.diff(advantages) > 0)
+
+
+def test_sponge_group_uses_current_occupancy_and_completion_bonus():
+    scores = [0., .2, .4, .6, 1.]
+    group = [
+        _make_episode(task="yam_sponge", rollout_idx=i, reward=r, success=r == 1.0)
+        for i, r in enumerate(scores)
+    ]
+    advantages, stats = grpo.compute_group_advantages(group, reward_mode="shaped")
+    assert stats["rewards"] == pytest.approx(scores)
+    assert np.all(np.diff(advantages) > 0)
+
+
+@pytest.mark.parametrize("temp,top_k", [(0.6, -1), (0.2, 2), (0.0, -1)])
+def test_grouped_scorer_matches_scalar_values_and_gradients(temp, top_k):
+    proto = _make_protocol()
+    scorer = grpo.ProtocolLogprobScorer(proto)
+    for turn in _make_episode().turns:
+        turn.sampling = _make_sampling(**{
+            f"{kind}_{key}": value for kind in ("action", "text", "route")
+            for key, value in (("temperature", temp), ("top_k", top_k))
+        })
+        logits = torch.arange(len(turn.full_input_ids()) * 24, dtype=torch.float32).view(-1, 24)
+        logits = (logits % 7).requires_grad_()
+        actual, old, count = scorer.score_turn(logits, turn)
+        expected, previous, fallbacks = [], [], 0
+        for j, tok in enumerate(turn.generated_ids):
+            if not turn.policy_token_mask[j]:
+                continue
+            decision = proto.decision(turn.generated_ids[:j])
+            lp, fb = grpo.score_masked_logprob(
+                logits[len(turn.input_ids) + j - 1], decision.allowed_token_ids, tok,
+                temperature=temp, top_k=top_k,
+            )
+            expected.append(lp)
+            previous.append(turn.old_logprobs[j])
+            fallbacks += fb
+        expected = torch.stack(expected)
+        assert count == fallbacks
+        torch.testing.assert_close(actual, expected)
+        torch.testing.assert_close(old, torch.tensor(previous))
+        torch.testing.assert_close(torch.autograd.grad(actual.sum(), logits), torch.autograd.grad(expected.sum(), logits))
+
+
+@pytest.mark.parametrize("task,override,limit", [
+    ("yam_sponge", [], 65536),
+    ("yam_sponge", ["--max-context-tokens", "8192"], 8192),
+    ("turn_mug_right_side_up", [], 65536),
+])
+def test_rollout_context_command(tmp_path, monkeypatch, task, override, limit):
+    from modal_dev.rl import train
+
+    (tmp_path / "config.json").write_text("{}")
+    args = train.build_parser().parse_args([
+        "--run-name", "check", "--task", task, "--no-wandb", "--base-checkpoint", str(tmp_path),
+        "--tmp-dir", str(tmp_path), "--output-root", str(tmp_path), *override,
+    ])
+
+    def inspect_command(cmd, **kwargs):
+        assert int(cmd[cmd.index("--max-context-tokens") + 1]) == limit
+        raise RuntimeError("checked rollout command")
+
+    monkeypatch.setattr(train, "_run_subprocess", inspect_command)
+    with pytest.raises(RuntimeError, match="checked rollout command"):
+        train.run_training_loop(args)
+
+
+def test_tied_resume_preserves_checkpoint_without_model_load(tmp_path, monkeypatch):
+    src, dst = tmp_path / "original", tmp_path / "next"
+    src.mkdir()
+    for f in ("adapter_model.safetensors", "adapter_config.json", "optimizer.pt"):
+        (src / f).write_bytes(f.encode())
+    episodes = [_make_episode(task="yam_sponge", rollout_idx=i, reward=0.2) for i in range(4)]
+    monkeypatch.setattr(grpo, "load_rollout_batch", lambda _: episodes)
+    metrics = tmp_path / "metrics.json"
+    grpo.main(["--base-checkpoint", "unused", "--rollout-dir", str(tmp_path),
+               "--adapter-in", str(src), "--optimizer-in", str(src / "optimizer.pt"),
+               "--save-adapter-dir", str(dst), "--metrics-out", str(metrics), "--reward-mode", "raw"])
+    result = json.loads(metrics.read_text())
+    assert result["skipped_update"] and result["zero_var_groups"] == 1
+    assert result["changed_tensors"] == result["active_tokens"] == 0
+    for f in src.iterdir():
+        assert (dst / f.name).read_bytes() == f.read_bytes()
+
+
+def test_four_scenes_require_repeated_attempts():
+    episodes = [_make_episode(task="yam_sponge", seed=i, reward=i * 0.2) for i in range(4)]
+    single, stats = grpo.compute_group_advantages(episodes, reward_mode="raw")
+    assert stats["zero_var_groups"] == 4 and single == [0.0] * 4
+    episodes += [_make_episode(task="yam_sponge", seed=i, rollout_idx=1, reward=1.0) for i in range(4)]
+    paired, stats = grpo.compute_group_advantages(episodes, reward_mode="raw")
+    assert stats["active_groups"] == 4 and all(a < 0 for a in paired[:4]) and all(a > 0 for a in paired[4:])

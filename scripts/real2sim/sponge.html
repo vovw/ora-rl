@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SpongeRL · YAM lab</title>
+<style>
+*{box-sizing:border-box}body{background:#101518;color:#f1f3eb;font:16px/1.5 system-ui;margin:0 auto;max-width:1460px;padding:30px 4% 65px}
+header,nav,.bar,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between}header{padding-bottom:16px;border-bottom:1px solid #354045}
+b{font-size:19px}small,.k{font:12px ui-monospace,monospace;letter-spacing:1.2px;color:#aabbbf}i{display:inline-block;width:14px;height:14px;margin-right:9px;border-radius:50%;background:#ffd649}
+a{color:#f9d75c;text-underline-offset:4px}h1{font-size:clamp(29px,4vw,55px);letter-spacing:-.045em;line-height:1.1;margin:28px 0 10px}
+p{color:#b5c1c4;margin:8px 0 18px}button{background:#20292d;color:#e4ebed;border:1px solid #3a464c;border-radius:8px;padding:10px 16px;cursor:pointer;font:inherit}
+button[aria-pressed=true]{background:#fbd751;color:#171b1a;border-color:#fbd751}button:hover{border-color:#fbd751}
+nav{justify-content:flex-start;gap:6px}.panel{padding:18px;background:#192024;border:1px solid #2e383e;border-radius:16px;margin:16px 0}
+img,video{display:block;width:100%;border-radius:8px;background:#0e1214}h2{font-size:21px;letter-spacing:-.02em;margin:0 0 7px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.grid small{display:block;margin:16px 0 8px}
+#counts{font:600 16px ui-monospace,monospace;color:#ffdd61}footer{margin-top:26px}#camera button{font-size:14px;padding:7px 12px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}body{padding:18px 3%}.panel{padding:10px}button{font-size:14px;padding:8px 11px}header small{display:none}}
+#playback{max-height:72vh;object-fit:contain;background:#101518}#feeds button{padding:7px 12px;font-size:14px}
+#playback[hidden]{display:none}#footage a{font-size:15px}#footage{margin-top:12px}
+</style>
+<header><b><i></i>SpongeRL</b><small>YAM BOX &nbsp; / &nbsp; REAL2SIM &nbsp; / &nbsp; MUJOCO</small><a href="SpongeRL.zip">Download simulation ↓</a></header>
+<h1>Four smiley balls, one box</h1>
+<p>Pick up one ball at a time with one hand. Lift it over the rim and release it without touching the box.</p>
+<div class="bar"><nav id="episodes"></nav><span id="counts"></span></div>
+<section class="panel" id="rendered">
+<div class="bar"><h2>Simulated camera footage · corrected fingers</h2><nav id="feeds"></nav></div>
+<p id="cameraNote">Loading MuJoCo footage…</p>
+<video id="playback" controls playsinline muted preload="metadata" hidden></video>
+<div class="bar" id="footage"></div>
+<p id="previous" hidden><a id="prevVideo">Watch this episode with the old single hull ↗</a></p>
+<details id="contact" hidden>
+<summary style="cursor:pointer;color:#fbd751">Why did the replay change?</summary>
+<p>Episode 4, original pose at 4.07 s. White outlines show a section of the visible finger. The red collision hull crossed open space. The green pieces follow the frame and pad, leaving the yellow ball clear at the same pose.</p>
+<img id="section" alt="Cross sections of original and corrected collision models at the same finger and ball position">
+<p>Each replay uses the same recorded commands. A changed grasp can move or tip the box. A replay score measures the final simulated occupancy, not a fresh policy attempt.</p>
+</details>
+</section>
+<section class="panel">
+<div class="bar"><h2>Ora home pose</h2><nav id="camera"></nav></div>
+<div class="grid">
+<div><small>01 &nbsp; REAL · KARMA</small><a id="realLink"><img src="ep-4/top-real.jpg" width="960" style="height:auto" id="real" alt="Recorded home view"></a></div>
+<div><small>02 &nbsp; SIM · MUJOCO</small><a id="simLink"><img src="ep-4/top-sim.jpg" width="960" style="height:auto" id="sim" alt="Simulated home view"></a></div>
+</div>
+<p id="desc"></p><a id="oblique">Open the oblique simulation view ↗</a>
+</section>
+<section class="panel">
+<div class="bar"><h2>Recorded commands in MuJoCo</h2><a id="trace">Joint and reward trace ↓</a></div>
+<p>Left shows real footage. Right shows the same 30 Hz joint commands driving simulated physics. Both use the full overhead view for inspection. No new policy inference.</p>
+<video id="movie" controls playsinline muted preload="metadata"></video>
+<p id="note"></p><a id="mp4">Open video ↗</a>
+</section>
+<section class="grid">
+<div class="panel"><h2>Reward</h2><p>0 → 0.2 → 0.4 → 0.6 → 1.0</p>Only released balls fully inside the box count. Removing a ball lowers the score. Hand use and box contact have no penalty.</div>
+<div class="panel"><h2>What is approximate?</h2><p>69 mm diameter · 16 g assumed mass</p>Soft contacts approximate foam compression. The box and arms can move differently from the recorded footage, particularly during contact.</div>
+</section>
+<footer><small>D435 + TWO D405 · JPEG 85 · FIVE ACTIONS PER CHUNK</small><a href="results.json">Replay metrics</a></footer>
+<script>
+const el=id=>document.getElementById(id), urls=new URLSearchParams(location.search);
+let n=Number(urls.get('ep'))||4,cam='top',results;
+if(![1,2,3,4,5].includes(n))n=4;
+const cams={top:['Top','960 × 540 · The policy crop removes the upper 180 pixels. Select Full top to inspect the entire rim.'],left_wrist:['Left wrist','640 × 360 · Bilinear downsampling from 1280 × 720.'],right_wrist:['Right wrist','640 × 360 · Bilinear downsampling from 1280 × 720.'],full:['Full top','1280 × 720 · Uncropped reference for checking placement.']};
+function button(root,key,title,func){const b=document.createElement('button'); b.textContent=title;b.dataset.key=key;b.onclick=func;el(root).append(b)}
+function select(id,key){for(const b of el(id).children)b.setAttribute('aria-pressed',String(b.dataset.key===String(key)))}
+function view(){select('camera',cam); for(const s of ['real','sim'])el(s+'Link').href=el(s).src='ep-'+n+'/'+cam+'-'+s+'.jpg';el('desc').textContent=cams[cam][1]}
+let feed="cameras", timer, generation=0;
+const choices={cameras:"All cameras",top:"Top",left_wrist:"Left wrist",right_wrist:"Right wrist"};
+function showFeed(key,keepTime){
+  const video=el("playback"), t=keepTime?video.currentTime:0, playing=keepTime&&!video.paused;
+  const path="ep-"+n+"/";
+  feed=key;select("feeds",feed);
+  video.pause();
+  video.poster=path+key+(key==="cameras"?".jpg":"-sim.jpg");
+  video.onloadedmetadata=()=>{
+    if(t) video.currentTime=Math.min(t,video.duration);
+    if(playing)video.play().catch(()=>{});
+  };
+  video.src=path+key+".mp4";
+  video.hidden=false;
+  el("cameraNote").textContent="30 fps · "+(key==="cameras"?"Synchronized top and wrist views":key==="top"?"D435 crop · 960 × 540":"D405 · 640 × 360")+" · Switch views at the same moment. These replays show every control tick.";
+}
+async function loadFeeds(){
+  const id=++generation,base="ep-"+n+"/";
+  clearTimeout(timer);
+  el("playback").pause();el("playback").hidden=true;
+  el("feeds").replaceChildren();el("footage").replaceChildren();
+  try{
+    const res=await fetch(base+"cameras.mp4",{method:"HEAD",cache:"no-store"});
+    if(id!==generation)return;
+    if(!res.ok)throw Error();
+    for(const [key,title] of Object.entries(choices)){
+      button("feeds",key,title,()=>showFeed(key,true));
+      const a=document.createElement("a");a.href=base+key+".mp4";a.textContent=title+" ↗";el("footage").append(a);
+    }
+    showFeed(feed,false);
+  }catch{
+    if(id!==generation)return;
+    el("cameraNote").textContent="Camera replay is being prepared. Checking again in 10 seconds.";
+    timer=setTimeout(loadFeeds,10000);
+  }
+}
+function episode(){
+ const p='ep-'+n+'/',r=results[n-1];select('episodes',n);view();loadFeeds();
+ el('previous').hidden=!r.previous_video;
+ if(r.previous_video)el('prevVideo').href=p+"original.mp4";
+ el('contact').hidden=!r.contact_diagram;
+ if(r.contact_diagram)el('section').src="ep-4/contact.jpg";
+ el('counts').textContent=r.final+' / 4 inside · '+r.reward.toFixed(1)+' reward';
+ el('trace').href=p+'trace.npz';el('oblique').href=p+'review.jpg';
+ el('movie').poster=p+"poster.jpg";el('movie').src=el('mp4').href=p+'compare.mp4';
+ el('note').textContent=r.frames+' recorded frames · '+(r.frames/30).toFixed(1)+' seconds · Peak '+r.peak+'/4 · Final '+r.final+'/4';
+ history.replaceState(null,'','?ep='+n);
+}
+for(const [key,item] of Object.entries(cams))button('camera',key,item[0],()=>{cam=key;view()});
+fetch('results.json').then(r=>r.json()).then(rows=>{results=rows;for(const r of rows)button('episodes',r.episode,'Episode '+r.episode,()=>{n=r.episode;episode()});episode()})
+</script></html>

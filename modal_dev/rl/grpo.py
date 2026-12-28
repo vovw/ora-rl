@@ -215,7 +215,7 @@ class ProtocolLogprobScorer:
         """Extract exact protocol-masked policy logprobs for one turn.
 
         Args:
-            logits: `[1, L, V]` or `[L, V]` logits over `turn.full_input_ids()`.
+            logits: `[1, L, V]` or `[L, V]` logits over the full turn or its trailing prediction rows.
             turn: `TurnRecord` whose `generated_ids` and `policy_token_mask` define
                 which predictions are policy decisions.
 
@@ -249,7 +249,10 @@ class ProtocolLogprobScorer:
 
         new_lps: list[torch.Tensor] = []
         old_lps: list[float] = []
-        fallbacks = 0
+        # Group consecutive predictions so backward scatters into [L,V]
+        # once per group instead of once per token.
+        groups: list[list[tuple[int, torch.Tensor, int]]] = []
+        rules: list[tuple[float, int, int]] = []
         sampling = turn.sampling
 
         for j, (tok_id, is_policy, old_lp) in enumerate(
@@ -278,28 +281,42 @@ class ProtocolLogprobScorer:
                     f"not in protocol support {decision.kind!r}"
                 )
 
-            logit_row = logits_2d[(gen_start + j - 1) - offset]
-            lp, fb = score_masked_logprob(
-                logit_row,
-                support_t,
-                tok_id,
-                temperature=temp,
-                top_k=top_k,
-                target_index_in_allowed=pos_map[tok_id],
-            )
-            new_lps.append(lp)
+            rule = (temp, top_k, support_t.numel())
+            row = gen_start + j - 1 - offset
+            if not groups or rules[-1] != rule or groups[-1][-1][0] + 1 != row:
+                groups.append([])
+                rules.append(rule)
+            groups[-1].append((row, support_t, pos_map[tok_id]))
             old_lps.append(float(old_lp))
-            if fb:
-                fallbacks += 1
 
-        if not new_lps:
+        if not groups:
             empty = torch.empty((0,), device=logits_2d.device, dtype=torch.float32)
             return empty, empty, 0
 
+        fallback_counts = []
+        for group, (temp, top_k, width) in zip(groups, rules, strict=True):
+            start, support, _ = group[0]
+            rows = logits_2d[start : start + len(group)]
+            if all(ids is support for _, ids, _ in group):
+                selected = rows.index_select(1, support)
+            else:
+                selected = rows.gather(1, torch.stack([ids for _, ids, _ in group]))
+            targets = torch.tensor([pos for _, _, pos in group], device=rows.device)[:, None]
+            if temp <= 0:
+                temp, top_k = 1.0, 1
+            scaled = selected.float() / temp
+            if 0 < top_k < width:
+                threshold = scaled.topk(top_k, dim=1).values[:, -1:]
+                masked = scaled.masked_fill(scaled < threshold, float("-inf"))
+                valid = masked.gather(1, targets).isfinite()
+                scaled = torch.where(valid, masked, scaled)
+                fallback_counts.append((~valid).sum())
+            new_lps.append(scaled.log_softmax(dim=1).gather(1, targets).flatten())
+
         return (
-            torch.stack(new_lps),
+            torch.cat(new_lps),
             torch.tensor(old_lps, device=logits_2d.device, dtype=torch.float32),
-            fallbacks,
+            int(sum(fallback_counts)),
         )
 
 
@@ -350,6 +367,8 @@ def compute_episode_reward(
     if reward_mode == "raw":
         return float(episode.reward)
     if reward_mode == "shaped":
+        if "settled_bottles" in episode.metrics or episode.task in ("yam_roll_marker", "yam_uncap_sort", "yam_cube_stack", "yam_sponge"):
+            return float(episode.reward)
         progress = extract_progress_bonus(episode)
         return float(episode.success) + float(progress_weight) * progress
     raise ValueError(f"Unknown reward_mode={reward_mode!r}; expected 'shaped', 'binary', or 'raw'")
@@ -454,7 +473,8 @@ def compute_grpo_token_loss(
     clip_eps: float = 0.2,
     kl_beta: float = 0.04,
     log_ratio_clip: float = 20.0,
-) -> tuple[torch.Tensor, dict[str, float]]:
+    defer_metrics: bool = False,
+) -> tuple[torch.Tensor, dict[str, float | torch.Tensor]]:
     """Compute per-token clipped GRPO surrogate loss + Schulman k3 KL penalty.
 
     Schulman k3 estimator:
@@ -504,14 +524,16 @@ def compute_grpo_token_loss(
         approx_kl = 0.5 * (new_lp - old_lp).pow(2)
         abs_diff = (new_lp - old_lp).abs()
         diag = {
-            "policy_loss_sum": float(pg_loss.sum().item()),
-            "kl_sum": float(kl.sum().item()),
-            "approx_kl_sum": float(approx_kl.sum().item()),
-            "clip_count": float(is_clipped.float().sum().item()),
-            "abs_logprob_diff_sum": float(abs_diff.sum().item()),
-            "ratio_sum": float(ratio.sum().item()),
+            "policy_loss_sum": pg_loss.sum(),
+            "kl_sum": kl.sum(),
+            "approx_kl_sum": approx_kl.sum(),
+            "clip_count": is_clipped.float().sum(),
+            "abs_logprob_diff_sum": abs_diff.sum(),
+            "ratio_sum": ratio.sum(),
             "count": float(new_lp.numel()),
         }
+        if not defer_metrics:
+            diag = {key: float(value) for key, value in diag.items()}
     return total_loss, diag
 
 
@@ -762,20 +784,23 @@ def build_turn_inputs_embeds(
     device: torch.device,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Build `[1, L, H]` inputs_embeds with SGLang visual features injected at `image_token_id`."""
-    full_ids = torch.tensor(turn.full_input_ids(), dtype=torch.long, device=device).unsqueeze(0)
+    tokens = turn.full_input_ids()
+    full_ids = torch.tensor(tokens, dtype=torch.long, device=device).unsqueeze(0)
     embed_layer = model.get_input_embeddings()
     embeds = embed_layer(full_ids)
 
     if turn.visual_features is not None and turn.visual_features.numel() > 0:
-        img_mask = full_ids[0] == int(image_token_id)
-        n_img = int(img_mask.sum().item())
+        # Host IDs are already available. Avoid a GPU reduction and synchronization per turn.
+        positions = [i for i, token in enumerate(tokens) if token == image_token_id]
+        n_img = len(positions)
         if n_img != int(turn.visual_features.shape[0]):
             raise ValueError(
                 f"Turn {turn.turn_idx}: image_token_id count ({n_img}) != "
                 f"visual_features rows ({turn.visual_features.shape[0]})"
             )
         embeds = embeds.clone()
-        embeds[0, img_mask] = turn.visual_features.to(device=embeds.device, dtype=embeds.dtype)
+        image_rows = torch.tensor(positions, device=device, dtype=torch.long)
+        embeds[0].index_copy_(0, image_rows, turn.visual_features.to(device=device, dtype=embeds.dtype))
     return embeds, full_ids
 
 
@@ -841,9 +866,10 @@ def forward_turn(
         kwargs["attention_mask"] = torch.ones((1, past_len + seq_len), device=device, dtype=torch.long)
     if "cache_position" in params:
         kwargs["cache_position"] = torch.arange(past_len, past_len + seq_len, device=device, dtype=torch.long)
-    if "logits_to_keep" in params and logits_to_keep is not None and 0 < int(logits_to_keep) < seq_len:
+    # Preserve full attention and recurrent updates, but only project the requested suffix.
+    if ("logits_to_keep" in params and logits_to_keep is not None
+            and 0 < int(logits_to_keep) < seq_len and os.environ.get("ORA_FULL_LOGITS") != "1"):
         kwargs["logits_to_keep"] = int(logits_to_keep)
-
     outputs = model(**kwargs)
     logits = outputs.logits if hasattr(outputs, "logits") else outputs[0]
     next_cache = getattr(outputs, "past_key_values", None)
@@ -958,7 +984,7 @@ def collect_episode_ref_logprobs(
                     logits_to_keep=turn_logits_to_keep(turn),
                 )
                 ref_lp, _, _ = scorer.score_turn(logits, turn)
-                ref_per_turn.append(ref_lp.detach().cpu())
+                ref_per_turn.append(ref_lp.detach())
                 if turn.evicted:
                     cache = evict_attention_kv(cache, turn.resident_before)
                 del logits
@@ -974,14 +1000,10 @@ def collect_episode_ref_logprobs(
 # ---------------------------------------------------------------------------
 # 5. Windowed GRPO + LoRA Update Step
 # ---------------------------------------------------------------------------
-def grpo_update_batch(
-    model: nn.Module,
-    optimizer: torch.optim.Optimizer,
-    episodes: Sequence[EpisodeTrajectory],
-    cfg: GRPOConfig,
-) -> dict[str, Any]:
-    """Run on-policy GRPO update(s) over a batch of collected `EpisodeTrajectory`s."""
-    t0 = time.monotonic()
+def _plan_update(
+    episodes: Sequence[EpisodeTrajectory], cfg: GRPOConfig,
+) -> tuple[list[tuple[EpisodeTrajectory, float]], dict[str, Any]]:
+    """Determine which groups contribute a gradient before allocating the model."""
     for ep in episodes:
         ep.validate()
 
@@ -1023,6 +1045,19 @@ def grpo_update_batch(
         "wall_s": 0.0,
     }
 
+    return active_items, base_metrics
+
+
+def grpo_update_batch(
+    model: nn.Module,
+    optimizer: torch.optim.Optimizer,
+    episodes: Sequence[EpisodeTrajectory],
+    cfg: GRPOConfig,
+) -> dict[str, Any]:
+    """Run on-policy GRPO update(s) over a batch of collected `EpisodeTrajectory`s."""
+    t0 = time.monotonic()
+    active_items, base_metrics = _plan_update(episodes, cfg)
+    total_active_tokens = base_metrics["active_tokens"]
     if not active_items or total_active_tokens == 0:
         base_metrics["skipped_update"] = True
         base_metrics["wall_s"] = round(time.monotonic() - t0, 3)
@@ -1037,8 +1072,20 @@ def grpo_update_batch(
 
     # Pre-compute reference logprobs once per episode via disable_adapter() (zero second model copy).
     ref_logprobs_by_ep: list[list[torch.Tensor]] = []
+    timings = []
+    phase_start = time.monotonic()
+
+    def log_episode(phase, index, episode):
+        nonlocal phase_start
+        now = time.monotonic()
+        seconds = round(now - phase_start, 3)
+        phase_start = now
+        timings.append(dict(phase=phase, index=index, turns=len(episode.turns), seconds=seconds))
+        print(f"[grpo] {phase} {index + 1}/{len(active_items)} · {len(episode.turns)} turns · {seconds}s", flush=True)
+
     for ep, _ in active_items:
         ref_logprobs_by_ep.append(collect_episode_ref_logprobs(model, ep, scorers[ep.protocol_json]))
+        log_episode("reference", len(ref_logprobs_by_ep) - 1, ep)
 
     # Note: keep gradient checkpointing disabled during use_cache=True streaming turn replay so
     # HF Qwen3.5 preserves past_key_values (KV + GDN recurrent state); O(window_turns) backward
@@ -1066,6 +1113,7 @@ def grpo_update_batch(
     for epoch_idx in range(max(1, int(cfg.ppo_epochs))):
         optimizer.zero_grad(set_to_none=True)
 
+        phase_start = time.monotonic()
         for ep_idx, ((ep, adv), ep_ref_lps) in enumerate(zip(active_items, ref_logprobs_by_ep, strict=True)):
             scorer = scorers[ep.protocol_json]
             cache = init_streaming_cache(model)
@@ -1080,7 +1128,8 @@ def grpo_update_batch(
                 # advance KV + GDN cache under no_grad to save activation memory.
                 no_grad_turn = (window_turns == 1) and (not has_policy_tokens)
 
-                if cache is not None and not no_grad_turn:
+                # detach_cache already cloned every state at the last boundary.
+                if cache is not None and turns_in_window > 0 and not no_grad_turn:
                     cache = clone_recurrent_states(cache)
 
                 ctx = torch.no_grad() if no_grad_turn else contextlib.nullcontext()
@@ -1106,6 +1155,7 @@ def grpo_update_batch(
                                 clip_eps=cfg.clip_eps,
                                 kl_beta=cfg.kl_beta,
                                 log_ratio_clip=cfg.log_ratio_clip,
+                                defer_metrics=True,
                             )
                             window_loss_terms.append(token_loss.sum())
                             ep_abs_diff_sum += diag["abs_logprob_diff_sum"]
@@ -1137,14 +1187,20 @@ def grpo_update_batch(
             del cache
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
+            log_episode(f"backward epoch {epoch_idx + 1}", ep_idx, ep)
 
         grad_norm = torch.nn.utils.clip_grad_norm_(trainable_params, float(cfg.max_grad_norm))
         last_grad_norm = float(grad_norm.item()) if isinstance(grad_norm, torch.Tensor) else float(grad_norm)
         optimizer.step()
+        base_metrics["optimizer_steps"] = epoch_idx + 1
+        print(f"[grpo] Optimizer step {epoch_idx + 1} complete, grad_norm={last_grad_norm:.6f}", flush=True)
 
+    # Materialize diagnostics after the update instead of synchronizing each token group.
+    agg = {key: float(value) for key, value in agg.items()}
     denom = max(1.0, agg["count"])
     base_metrics.update(
         {
+            "episode_timings": timings,
             "policy_loss": round(agg["policy_loss_sum"] / denom, 6),
             "kl": round(agg["kl_sum"] / denom, 6),
             "approx_kl": round(agg["approx_kl_sum"] / denom, 6),
@@ -1277,8 +1333,6 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> None:
     args = _parse_args(argv)
-    from transformers import Qwen3_5ForConditionalGeneration
-
     cfg = GRPOConfig(
         learning_rate=args.lr,
         weight_decay=args.weight_decay,
@@ -1333,6 +1387,31 @@ def main(argv: Sequence[str] | None = None) -> None:
     if not episodes:
         raise RuntimeError(f"No ep_*.pt trajectories found in {args.rollout_dir}")
 
+    # A resumed, tied batch should not reload and export 9B unchanged weights.
+    # Keep the original checkpoint and optimizer byte-for-byte for the next iteration.
+    if (
+        args.adapter_in is not None and args.optimizer_in is not None
+        and args.optimizer_in == args.adapter_in / "optimizer.pt"
+        and all((args.adapter_in / f).is_file() for f in (
+            "adapter_config.json", "adapter_model.safetensors", "optimizer.pt"
+        ))
+        and not args.save_adapter_dir.exists()
+        and not args.save_adapter_dir.resolve().is_relative_to(args.adapter_in.resolve())
+    ):
+        start = time.monotonic()
+        active, stats = _plan_update(episodes, cfg)
+        if not active:
+            shutil.copytree(args.adapter_in, args.save_adapter_dir)
+            stats.update(skipped_update=True, changed_tensors=0, max_weight_change=0.0,
+                         peak_vram_gb=0.0, wall_s=round(time.monotonic() - start, 3))
+            if args.metrics_out is not None:
+                args.metrics_out.parent.mkdir(parents=True, exist_ok=True)
+                args.metrics_out.write_text(json.dumps(stats, indent=2) + "\n")
+            print("[grpo] No active tokens. Preserved the previous adapter and optimizer.", flush=True)
+            return
+
+    from transformers import Qwen3_5ForConditionalGeneration
+
     print(
         f"[grpo] Loaded {len(episodes)} episodes from {args.rollout_dir}; "
         f"loading base BF16 model from {args.base_checkpoint} ...",
@@ -1358,7 +1437,18 @@ def main(argv: Sequence[str] | None = None) -> None:
         optimizer.load_state_dict(opt_state)
         print(f"[grpo] Resumed AdamW state from {args.optimizer_in}", flush=True)
 
+    initial = None
+    if os.environ.get("ORA_BOTTLE_TRACES"):
+        initial = [p.detach().cpu().clone() for p in trainable_params]
     metrics = grpo_update_batch(peft_model, optimizer, episodes, cfg)
+    if initial is not None:
+        changes = [(p.detach().cpu().float() - old.float()).abs().max().item()
+                   for p, old in zip(trainable_params, initial, strict=True)]
+        if not all(math.isfinite(v) for v in changes):
+            raise RuntimeError("Non-finite adapter update")
+        metrics["changed_tensors"] = sum(v > 0 for v in changes)
+        metrics["max_weight_change"] = max(changes, default=0.0)
+        print("[grpo] Changed tensors:", metrics["changed_tensors"], "max change:", metrics["max_weight_change"], flush=True)
     if torch.cuda.is_available():
         metrics["peak_vram_gb"] = round(torch.cuda.max_memory_allocated() / 1e9, 2)
 

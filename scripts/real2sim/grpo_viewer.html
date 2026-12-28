@@ -1,0 +1,45 @@
+<!doctype html><html lang=en><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<title>Ora · Two-bottle GRPO</title>
+<style>
+*{box-sizing:border-box}body{margin:24px auto;width:min(96%,1150px);background:#101418;color:#e6edf2;font:16px/1.5 system-ui}
+header,section,nav,footer{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+h1{font-size:24px;margin:0}small,p{color:#aec1c9}p{margin:5px 0 15px}
+button,section div{background:#1d2731;border:1px solid #34414c;color:inherit;font:inherit;flex:auto;border-radius:10px;padding:8px 16px;text-align:left}
+button{cursor:pointer}button:hover,button[aria-pressed=true]{border-color:#76e8cb;background:#173633}
+strong{font-variant-numeric:tabular-nums;color:#76e8cb}video{width:100%;max-height:56vh;background:#06090c;border-radius:10px;margin-top:12px}
+svg{background:#19232e;width:100%;height:62px;cursor:pointer;border-radius:7px}section{margin-top:16px}
+section strong{display:block;font-size:20px}footer{margin:6px 0}
+</style>
+<header><h1>Ora / Two-bottle GRPO</h1><small>Smoke test · H100 · 32K per episode</small></header>
+<p>Stand both bottles upright in the cardboard box, one at a time.</p>
+<nav></nav><video controls playsinline muted></video>
+<footer><span id=live></span><small id=detail></small></footer>
+<svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-label="Shaped reward over time">
+<polyline fill="none" stroke="#76e8cb" stroke-width="2" vector-effect="non-scaling-stroke"/>
+<line y1="0" y2="100" stroke="white" stroke-width="2"/></svg>
+<section></section>
+<p>Training clips show the policy before the update. Evaluation uses a different scene seed and a shorter time limit. Scores include partial progress. Both bottles must settle for full credit.</p>
+<script>
+const data=/*DATA*/;
+const v=document.querySelector('video'), nav=document.querySelector('nav'),chart=document.querySelector('svg');
+let ep;
+for(const [name,value] of Object.entries(data.stats)){
+ const box=document.createElement('div');box.innerHTML='<small>'+name+'</small><strong>'+value+'</strong>';document.querySelector('section').append(box);
+}
+function update(){
+ const x=Math.min(1,v.currentTime/ep.seconds),r=ep.rewards[Math.min(ep.rewards.length-1,Math.floor(x*ep.rewards.length))];
+ document.getElementById('live').innerHTML='Reward <strong>'+r.toFixed(2)+'</strong> · Peak '+Math.max(...ep.rewards).toFixed(2);
+ for(const key of ['x1','x2']) chart.querySelector('line').setAttribute(key,x*1000);
+}
+function show(i){
+ ep=data.episodes[i];v.src=ep.video;
+ Array.from(nav.children).forEach((b,j)=>b.setAttribute('aria-pressed',i===j));
+ document.getElementById('detail').textContent='Seed '+ep.seed+' · Final maroon '+ep.maroon.toFixed(2)+' · Orange '+ep.orange.toFixed(2)+' · Settled '+ep.settled+'/2';
+ const max=Math.max(.1,...ep.rewards);
+ chart.querySelector('polyline').setAttribute('points',ep.rewards.map((r,j)=>[1000*j/(ep.rewards.length-1),96-90*r/max].join(',')).join(' '));
+ update();
+}
+data.episodes.forEach((e,i)=>{const b=document.createElement('button');b.innerHTML=e.label+' &nbsp; <strong>'+e.rewards.at(-1).toFixed(2)+'</strong>';b.onclick=()=>{show(i);v.play()};nav.append(b)});
+chart.onclick=e=>{v.currentTime=ep.seconds*e.offsetX/chart.clientWidth};v.ontimeupdate=update;show(0);
+</script></html>

@@ -1,0 +1,15 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>YAM Box · Motion</title>
+<style>body{color:#f0f5f4;background:#101618;max-width:1100px;margin:28px auto;padding:0 4vw;font:16px/1.5 system-ui}h1{letter-spacing:-.04em;margin:16px 0}a,small{color:#92e4cb}nav,header{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between}button,.download{font:inherit;border-radius:8px;padding:8px 14px;cursor:pointer;border:1px solid #506161;background:#1f292e;color:white}button[aria-pressed=true],.download{background:#92e4cb;color:#10201c;text-decoration:none}video{width:100%;border-radius:10px;background:black;margin-top:16px;display:block}p{color:#c6d3d4}pre{font:14px/1.6 monospace;white-space:pre-wrap;overflow-wrap:anywhere}summary{color:#92e4cb;cursor:pointer}</style>
+<header><small>ORA &nbsp; / &nbsp; YAM BOX &nbsp; / &nbsp; MUJOCO</small><a href="../">Camera alignment</a></header>
+<h1>Two bottles into the box</h1>
+<nav><button aria-pressed="true">Scripted pick</button><button aria-pressed="false">Episode 1 commands</button></nav>
+<video controls muted playsinline preload="metadata" src="pick.mp4" poster="poster.jpg"></video>
+<small>TOP ROW &nbsp; D435 · Oblique &nbsp; &nbsp; BOTTOM ROW &nbsp; Left D405 · Right D405</small>
+<p id="result">Scripted simulation · Both bottles cleared the rim and settled upright. The right arm picks orange first.</p>
+<nav><a class="download" download href="../yam-bottle-sim.zip">Download simulator</a><a href="pick.mp4">Pick MP4</a><a href="episode1.mp4">Replay MP4</a><a href="SIM.md">Documentation</a></nav>
+<hr><details><summary>Setup, calibration, tests and limitations</summary><pre></pre></details>
+<script>
+const v=document.querySelector('video'),b=document.querySelectorAll('button'),p=document.querySelector('#result'),ok=p.textContent;
+b.forEach((btn,i)=>btn.onclick=()=>{b.forEach(a=>a.setAttribute('aria-pressed',a===btn));v.removeAttribute('poster');v.src=i?'episode1.mp4':'pick.mp4';p.textContent=i?'Recorded commands in simulation · Orange remains on the table and maroon tips over. The real demonstration placed both bottles. Contact dynamics still need calibration.':ok;v.play()});
+fetch('SIM.md').then(r=>r.text()).then(s=>document.querySelector('pre').textContent=s).catch(()=>document.querySelector('pre').textContent='Open SIM.md in the extracted directory.');
+</script></html>

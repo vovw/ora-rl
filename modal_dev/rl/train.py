@@ -10,7 +10,7 @@ SGLang and PyTorch each own 100% of the 80GB H100 VRAM with zero fragmentation:
      reference logprobs + windowed clipped GRPO + Schulman k3 KL update, saves
      LoRA adapter to `/vol/outputs/rl/<run_name>/iter-XXXX/adapter/`, and merges
      into `/tmp/rl_active_ckpt` (preserving all Ora sidecars) for the next rollout.
-  3. Optional periodic greedy evaluation + JSONL (and optional W&B) metric logging.
+  3. Optional periodic SIM-preset evaluation + JSONL (and optional W&B) metric logging.
 """
 
 from __future__ import annotations
@@ -173,7 +173,7 @@ def _build_eval_rollout_cmd(
         seeds=eval_seeds,
         group_size=1,
         num_stations=args.num_stations,
-        max_chunks=args.max_chunks,
+        max_chunks=getattr(args, "eval_max_chunks", 0) or args.max_chunks,
         out_dir=eval_dir,
         action_temperature=args.eval_action_temperature,
         action_top_k=args.eval_action_top_k,
@@ -275,6 +275,8 @@ def run_training_loop(
 
     if args.resume:
         found = _find_latest_adapter(run_dir)
+        if task_list in (["yam_two_bottles"], ["yam_roll_marker"], ["yam_uncap_sort"], ["yam_cube_stack"], ["yam_sponge"]) and (found is None or not (found[1] / "optimizer.pt").is_file()):
+            raise RuntimeError("Cannot resume YAM without a saved adapter and AdamW state")
         if found is not None:
             last_idx, latest_adapter_dir = found
             start_iter = last_idx + 1
@@ -293,12 +295,18 @@ def run_training_loop(
             active_ckpt = active_ckpt_dir
 
     history: list[dict[str, Any]] = []
+    training_elapsed = 0.0
+    longest_iteration = 0.0
+    loop_start = time.monotonic()
+    longest_eval = 0.0
     try:
         for it in range(start_iter, int(args.iters)):
             iter_t0 = time.monotonic()
             iter_tag = f"iter-{it:04d}"
             iter_dir = run_dir / iter_tag
             iter_dir.mkdir(parents=True, exist_ok=True)
+            if task_list in (["yam_two_bottles"], ["yam_roll_marker"], ["yam_uncap_sort"], ["yam_cube_stack"], ["yam_sponge"]):
+                child_env["ORA_BOTTLE_TRACES"] = str(iter_dir / "traces")
             rollout_dir = tmp_root / f"{args.run_name}_{iter_tag}_rollouts"
             if rollout_dir.exists():
                 shutil.rmtree(rollout_dir)
@@ -310,11 +318,21 @@ def run_training_loop(
             )
 
             # 1. On-policy SGLang + ABC-Sim rollout collection (subprocess releases 100% VRAM on exit).
+            train_seeds = args.seeds
+            if getattr(args, "seed_pool", ""):
+                pool = [int(v) for v in args.seed_pool.split(",")]
+                width = len(args.seeds.split(","))
+                if len(set(pool)) != len(pool) or len(pool) < width:
+                    raise ValueError("Seed pool needs at least one batch of distinct seeds")
+                train_seeds = ",".join(str(pool[(it * width + j) % len(pool)]) for j in range(width))
+            elif args.seed_stride:
+                train_seeds = ",".join(str(int(seed) + it * args.seed_stride)
+                                       for seed in args.seeds.split(","))
             rollout_cmd = _build_rollout_cmd(
                 sglang_python=sglang_python,
                 checkpoint=active_ckpt,
                 tasks=task_list,
-                seeds=args.seeds,
+                seeds=train_seeds,
                 group_size=args.group_size,
                 num_stations=args.num_stations,
                 max_chunks=args.max_chunks,
@@ -409,9 +427,25 @@ def run_training_loop(
             if not args.keep_rollouts and rollout_dir.exists():
                 shutil.rmtree(rollout_dir, ignore_errors=True)
 
-            # 3. Optional periodic greedy evaluation on active_ckpt.
+            # Budget training separately from held-out evaluation. Avoid starting a
+            # further rollout when the longest completed iteration would not fit.
+            duration = time.monotonic() - iter_t0
+            training_elapsed += duration
+            longest_iteration = max(longest_iteration, duration)
+            last_by_time = bool(args.training_seconds and
+                                training_elapsed + longest_iteration * 1.05 >= args.training_seconds)
+            if task_list in (["yam_two_bottles"], ["yam_roll_marker"], ["yam_uncap_sort"], ["yam_cube_stack"], ["yam_sponge"]) and args.training_seconds:
+                # The YAM run uses a single wall budget for training, exports and evaluation.
+                # Reserve one final evaluation, and another if this iteration is due for one.
+                reserve = max(300., longest_eval * 1.15) if args.eval_every > 0 else 0.
+                due = args.eval_every > 0 and (it + 1) % args.eval_every == 0
+                remaining = args.training_seconds - (time.monotonic() - loop_start)
+                last_by_time = remaining < longest_iteration * 1.08 + reserve * (1 + int(due))
+                print(f"[train] YAM remaining {remaining:.0f}s, longest iteration {longest_iteration:.0f}s, "
+                      f"eval reserve {reserve:.0f}s, final={last_by_time}", flush=True)
+            # 3. Optional periodic SIM-preset evaluation on active_ckpt.
             eval_summary: dict[str, Any] | None = None
-            if args.eval_every > 0 and ((it + 1) % args.eval_every == 0 or (it + 1) == int(args.iters)):
+            if args.eval_every > 0 and ((it + 1) % args.eval_every == 0 or (it + 1) == int(args.iters) or last_by_time):
                 eval_dir = tmp_root / f"{args.run_name}_{iter_tag}_eval"
                 if eval_dir.exists():
                     shutil.rmtree(eval_dir)
@@ -427,6 +461,7 @@ def run_training_loop(
                     iteration=it,
                 )
                 eval_wall_s = _run_subprocess(eval_cmd, env=child_env, label=f"{iter_tag}:eval")
+                longest_eval = max(longest_eval, eval_wall_s)
                 eval_src = eval_dir / "batch_summary.json"
                 if eval_src.is_file():
                     eval_summary = json.loads(eval_src.read_text())
@@ -438,9 +473,16 @@ def run_training_loop(
             per_task = grpo_metrics.get("per_task") or rollout_summary.get("per_task") or {}
             record: dict[str, Any] = {
                 "iter": it,
+                "training_seconds": round(training_elapsed, 2),
                 "task": task_list[0] if len(task_list) == 1 else ",".join(task_list),
                 "tasks": list(task_list),
-                "seeds": args.seeds,
+                "seeds": train_seeds,
+                "max_context_tokens": args.max_context_tokens,
+                "peak_context_tokens": rollout_summary.get("peak_context_tokens"),
+                "reference_s": round(sum(t["seconds"] for t in grpo_metrics.get("episode_timings", [])
+                                         if t["phase"] == "reference"), 3),
+                "backward_s": round(sum(t["seconds"] for t in grpo_metrics.get("episode_timings", [])
+                                        if t["phase"].startswith("backward")), 3),
                 "mean_reward": grpo_metrics.get("mean_reward", 0.0),
                 "success_rate": grpo_metrics.get("success_rate", 0.0),
                 "mean_chunks": grpo_metrics.get("mean_chunks", 0.0),
@@ -452,6 +494,8 @@ def run_training_loop(
                 "ratio_mean": grpo_metrics.get("ratio_mean", 1.0),
                 "mean_abs_logprob_diff": grpo_metrics.get("mean_abs_logprob_diff", 0.0),
                 "grad_norm": grpo_metrics.get("grad_norm", 0.0),
+                "optimizer_steps": grpo_metrics.get("optimizer_steps", 0),
+                "changed_tensors": grpo_metrics.get("changed_tensors", 0),
                 "zero_var_groups": grpo_metrics.get("zero_var_groups", 0),
                 "active_groups": grpo_metrics.get("active_groups", 0),
                 "active_episodes": grpo_metrics.get("active_episodes", 0),
@@ -494,6 +538,9 @@ def run_training_loop(
                 on_iter_complete(it, record)
             else:
                 _commit_modal_outputs_best_effort()
+            if last_by_time:
+                print("[train] Insufficient time for another complete iteration.", flush=True)
+                break
     finally:
         if wandb_run is not None:
             try:
@@ -518,6 +565,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tasks", type=str, default="", help="Comma-separated ABC-Sim tasks for multi-task GRPO.")
     parser.add_argument("--task", type=str, default="turn_mug_right_side_up", help="Single ABC-Sim task alias.")
     parser.add_argument("--seeds", type=str, default="0,1", help="Comma-separated training seeds (e.g. '0,1' or '0-3').")
+    parser.add_argument("--seed-pool", default="", help="Cycle over this ordered seed list using the batch width of --seeds.")
+    parser.add_argument("--seed-stride", type=int, default=0,
+                        help="Offset comma-separated train seeds by this amount each iteration.")
+    parser.add_argument("--eval-max-chunks", type=int, default=0,
+                        help="Optional independent held-out episode horizon.")
+    parser.add_argument("--training-seconds", type=int, default=0,
+                        help="Target wall time for complete training iterations, excluding evaluation.")
     parser.add_argument("--iters", type=int, default=10, help="Total GRPO iterations.")
     parser.add_argument("--group-size", type=int, default=8, help="Rollouts per seed (GRPO group size G).")
     parser.add_argument("--num-stations", type=int, default=4, help="Concurrent ABC-Sim station workers.")
@@ -570,7 +624,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--lora-alpha", type=int, default=32)
     parser.add_argument("--lora-dropout", type=float, default=0.0)
     # Eval, resume, logging
-    parser.add_argument("--eval-every", type=int, default=0, help="Run greedy eval every N iters (0 disables).")
+    parser.add_argument("--eval-every", type=int, default=0, help="Run SIM-preset eval every N iters (0 disables).")
     parser.add_argument("--eval-seeds", type=str, default="", help="Comma-separated eval seeds (defaults to --seeds).")
     parser.add_argument("--resume", action="store_true", help="Resume from latest saved adapter in run dir.")
     parser.add_argument("--keep-rollouts", action="store_true", help="Keep per-iter .pt rollout batches in tmp-dir.")

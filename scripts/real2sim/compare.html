@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ora / Home comparison</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101516;color:#eff6f5;font:15px system-ui;--mint:#89e2be;--line:#314040}main{max-width:1720px;margin:4vh auto;padding:0 4vw}header,nav,section,figcaption{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,figcaption,section{justify-content:space-between}h1{font-size:clamp(28px,4vw,48px);letter-spacing:-.045em;margin:8px 0 12px}small,figcaption{font:13px ui-monospace,monospace;color:#adc1c1}b{color:var(--mint);font:600 13px monospace;letter-spacing:.11em}p{line-height:1.6;color:#aec1c2}button{font:inherit;color:inherit;background:transparent;cursor:pointer;border:1px solid var(--line);border-radius:9px;padding:9px 14px}button[aria-pressed=true]{background:var(--mint);color:#112321}button:hover{border-color:var(--mint)}nav{gap:6px}section{border-block:1px solid var(--line);padding:16px 0;margin:24px 0}article{margin:28px 0 36px}h2{font-size:19px;font-weight:550;margin-bottom:10px}h2 small{margin-left:10px}div.pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}figure{margin:0;position:relative;background:#1b2426;border-radius:12px;overflow:hidden}img{width:100%;display:block;aspect-ratio:16/9;cursor:zoom-in}figcaption{padding:11px 15px}a{color:var(--mint)}.overlay .pair{display:block;max-width:1100px;margin:auto}.overlay h2{max-width:1100px;margin-inline:auto}.overlay img+img{position:absolute;top:0;left:0;opacity:var(--opacity,.5)}input{accent-color:var(--mint);vertical-align:middle}label{display:block;margin-top:18px}label[hidden]{display:none}dialog{padding:0;background:#172022;border:1px solid var(--line);color:white;border-radius:12px;width:min(96vw,150vh)}dialog::backdrop{background:#000c}dialog img{cursor:zoom-out}dialog button{position:absolute;right:8px;top:8px;background:#111c}footer{border-top:1px solid var(--line);padding-top:10px}@media(max-width:740px){div.pair{grid-template-columns:1fr}section{gap:14px}}
+</style></head>
+<body><main>
+<header><b>ORA &nbsp; / &nbsp; YAM BOX</b><small>HOME CAPTURE &nbsp; 2026-12-19 · 00:05</small></header>
+<h1>I2RT YAM Box · Home</h1><a style="color:#89e2be;font-size:22px" href="episode1/sim/">Play the bottle simulation and download →</a><p><a style="color:#89e2be;font-size:20px" href="episode1/">Open the calibrated episode 1 comparison →</a></p><a style="color:#89e2be" href="starts/">Compare Playground Home and the bottle demo →</a>
+<p>Table 1600 × 800 × 20 mm · Surface 750 mm · Box 253 × 180 × 130 mm · Bottles 285 and 260 mm tall</p>
+<section><nav id="cams" aria-label="Camera"></nav><nav id="mode" aria-label="Comparison mode"></nav></section>
+<nav id="spacing" aria-label="Arm spacing"><small>BASE SPACING</small></nav>
+<p><small>Compare the base mounts and gripper tips in the top view. Only the arm spacing changes between models.</small></p>
+<label hidden>Real image opacity &nbsp; <input type="range" value="50" min="0" max="100"> <output>50%</output></label>
+<div id="views"></div>
+<footer><p>MuJoCo renders use the recorded arm pose. Factory RGB intrinsics with a pinhole projection. I2RT linear grippers and D405 optical frames. D435 mount, bottle contours, wall thickness and masses are estimated. Box measurements treated as external. Click a view to enlarge.</p></footer>
+</main><dialog><div></div><button>Close ×</button></dialog>
+<script>
+const views=document.querySelector('#views'),slider=document.querySelector('input'),dialog=document.querySelector('dialog')
+const cams={'Top':'top','Left wrist':'left','Right wrist':'right'}
+const variants={'610 mm · I2RT':'','MEASURED_MM mm · Reported':'MEASURED_MM-','620 mm · Ora spacing':'620-'}
+let spacing=Object.keys(variants)[0]
+let camera='All',mode='Side by side'
+function controls(id,values,set){
+ const nav=document.querySelector(id)
+ values.forEach(name=>{
+ const b=document.createElement('button');b.textContent=name
+ b.onclick=()=>{set(name);render()};nav.append(b)
+ })
+}
+controls('#cams',['All',...Object.keys(cams)],x=>camera=x)
+controls('#mode',['Side by side','Overlay'],x=>mode=x)
+controls('#spacing',Object.keys(variants),x=>spacing=x)
+function render(){
+ document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',[camera,mode,spacing].includes(b.textContent)))
+ const overlay=mode==='Overlay'
+ document.body.classList.toggle('overlay',overlay);document.querySelector('label').hidden=!overlay
+ views.replaceChildren()
+ for(const [title,key] of Object.entries(cams)){
+ if(camera!=='All'&&camera!==title)continue
+ const item=document.createElement('article')
+ const sim='<img src="'+variants[spacing]+key+'.png" alt="Simulated '+title+'">'
+ const real='<img src="real-'+key+'.png" alt="Real '+title+'">'
+ item.innerHTML='<h2>'+title+'<small>'+(key==='top'?'960 × 540':'640 × 360')+'</small></h2><div class="pair"></div>'
+ const parts=overlay?[[sim+real,'Sim + real']]:[[real,'Real camera'],[sim,'MuJoCo · '+spacing]]
+ for(const [imgs,source] of parts){
+ const f=document.createElement('figure');f.innerHTML=imgs+'<figcaption>'+source+'</figcaption>';f.tabIndex=0
+ f.onclick=()=>{dialog.querySelector('div').replaceChildren(f.cloneNode(true));dialog.showModal()}
+ f.onkeydown=e=>{if(e.key==='Enter')f.click()};item.lastChild.append(f)
+ }
+ views.append(item)
+ }
+}
+slider.oninput=()=>{document.body.style.setProperty('--opacity',slider.value/100);document.querySelector('output').textContent=slider.value+'%'}
+dialog.onclick=()=>dialog.close()
+render()
+</script></body></html>

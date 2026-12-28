@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ora · Bottle pickup · 01</title>
+<style>
+*{box-sizing:border-box}body{background:#101618;color:#eef4f3;font:15px system-ui;margin:0}main{max-width:1640px;margin:auto;padding:26px 4vw}header,nav,.controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap}header,.controls{justify-content:space-between}header,small{font:600 12px monospace;letter-spacing:.06em;color:#92e4cb}a{color:#92e4cb;text-underline-offset:4px}h1{font-size:clamp(26px,3vw,44px);margin:25px 0 0;letter-spacing:-.04em}p{color:#b7c5c6;line-height:1.6;margin:8px 0 20px}button{font:inherit;color:inherit;border:1px solid #3b494a;background:#192224;padding:8px 13px;cursor:pointer;border-radius:7px}button[aria-pressed=true]{color:#122923;background:#93e7ca;border-color:#93e7ca}button:hover{border-color:#93e7ca}
+#grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}figure{margin:0;min-width:0}figcaption{margin:20px 0 8px;font-weight:600}figcaption a{float:right;font-weight:400;font-size:13px}img{width:100%;display:block;border-radius:6px}#grid.overlay{grid-template-columns:1fr;max-width:1280px;margin:auto}.stack{position:relative}.over{position:absolute;inset:0;clip-path:inset(0 0 0 var(--split))}.line{position:absolute;top:0;bottom:0;left:var(--split);width:2px;background:white;pointer-events:none}.stack:has(.over){touch-action:none;cursor:ew-resize}input{accent-color:#92e4cb;width:55%;vertical-align:middle}label{display:block;text-align:center;margin-top:18px}[hidden]{display:none}footer{border-top:1px solid #3b494a;margin-top:24px;padding:16px 0}footer p{max-width:1000px}@media(max-width:760px){#grid{grid-template-columns:1fr}button{font-size:13px;padding:6px}main{padding:16px}}
+</style></head>
+<body><main><header>ORA &nbsp; / &nbsp; YAM BOX <a href="../">Previous Home comparison</a></header>
+<h1>Bottles into box</h1><a href="sim/">Watch the pick and download the simulator →</a>
+<p>Episode 01 &nbsp;·&nbsp; Frame 0000 &nbsp;·&nbsp; Measured joint positions &nbsp;·&nbsp; I2RT simulation</p>
+<div class="controls"><nav id="views"></nav><nav id="modes"></nav></div>
+<label hidden>Real &nbsp;<input type="range" min="0" max="100" value="50" aria-label="Reveal real frame"> &nbsp;Simulation</label>
+<div id="grid"></div>
+<footer><small>CAMERA FIT &nbsp; / &nbsp; 10 DEMONSTRATIONS</small>
+<p>Mounts fitted on starts 1–7. On starts 8–10 the average box corner error was 3.5 px for the left wrist and 5.7 px for the right at 640 × 360. The overhead image supplies each box position. The largest offsets appear with the rotated box in episode 10.</p>
+<p>Estimated base separation 583 mm. Lighting, cable paths and surface finishes are approximate. The top crop and wrist sizes match Ora inputs. The full D435 view includes the bottle caps.</p>
+<a href="scene.xml">MuJoCo XML</a> &nbsp;·&nbsp; <a href="fit.json">Fit and joint values</a> &nbsp;·&nbsp; <a href="errors.json">Corner errors</a></footer></main>
+<script>
+let view='full',mode='Pair';
+const views={full:'D435 · Full',top:'Ora crop',left:'Left D405',right:'Right D405'};
+const grid=document.querySelector('#grid'),slider=document.querySelector('input');
+function setSplit(x){slider.value=x;grid.style.setProperty('--split',slider.value+'%')}
+function nav(id,items,selected,update){const root=document.getElementById(id);root.replaceChildren();for(const [key,value] of Object.entries(items)){const b=document.createElement('button');b.textContent=value;b.setAttribute('aria-pressed',key===selected);b.onclick=()=>{update(key);draw()};root.append(b)}}
+function draw(){
+nav('views',views,view,k=>view=k);nav('modes',{Pair:'Side by side',Split:'Wipe',Blend:'Overlay'},mode,k=>mode=k);
+let pair=mode==='Pair';
+grid.className=pair?'':'overlay';slider.parentElement.hidden=pair;
+grid.innerHTML=(pair?['Recorded','Simulated']:['Recorded + simulated']).map((title,i)=>{let url=(i?'':'real-')+view+'.png';return '<figure><figcaption>'+title+'<a href="'+url+'">Original size ↗</a></figcaption><div class="stack"><img alt="'+title+'" src="'+url+'">'+(pair?'':'<img class="over" alt="Simulation" src="'+view+'.png" draggable="false"><span class="line"></span>')+'</div></figure>'}).join('');
+if(!pair){const stack=grid.querySelector('.stack'),over=grid.querySelector('.over');function refresh(){setSplit(slider.value);if(mode==='Blend'){over.style.clipPath='none';over.style.opacity=1-slider.value/100;grid.querySelector('.line').hidden=true}}
+slider.oninput=refresh;refresh();function drag(e){e.preventDefault();const r=stack.getBoundingClientRect();slider.value=(e.clientX-r.left)*100/r.width;refresh()}stack.onpointerdown=e=>{stack.setPointerCapture(e.pointerId);drag(e)};stack.onpointermove=e=>{if(stack.hasPointerCapture(e.pointerId))drag(e)}}}
+draw()
+</script></body></html>

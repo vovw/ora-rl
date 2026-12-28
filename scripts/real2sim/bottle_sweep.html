@@ -1,0 +1,55 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ora · Two bottles</title>
+<style>
+*{box-sizing:border-box}body{background:#101819;color:#ecf5f3;font:16px/1.5 system-ui;margin:4vh auto;width:min(94%,1150px)}
+main{display:grid;grid-template-columns:1.12fr 1fr;gap:24px}article{background:#192628;padding:18px;border-radius:16px}
+h1,h2{margin:0 0 10px;letter-spacing:-.03em}small,p{color:#afc5c6}a,b{color:#70ecbf}progress{width:100%;accent-color:#70ecbf}
+img{width:100%;border-radius:10px}table{width:100%;text-align:right;font-variant-numeric:tabular-nums;border-collapse:collapse}
+td,th{padding:9px 5px;border-bottom:1px solid #314446}td:first-child,th:first-child{text-align:left}
+section{overflow:auto}#state{font-size:20px}#network{color:#ffc577}@media(max-width:850px){main{display:block}article{margin-bottom:10px}}
+</style>
+<small>ORA BASE FP8 &nbsp; / &nbsp; YAM SIMULATION &nbsp; / &nbsp; 100 LAYOUTS</small>
+<h1>Stand both bottles upright in the cardboard box, one at a time.</h1>
+<main><article><div id="state">Waiting for first rollout</div><small id="network"></small>
+<img id="feed" src="layouts.jpg" alt="Starting layouts"><small id="legend">Preview of all 100 starting layouts</small></article>
+<article><h2 id="sr">0 / 100 saved · SR pending</h2><progress id="bar" max="100" value="0"></progress>
+<p id="counts">Success requires both bottles upright, released and settled for one second.</p>
+<table><thead><tr><th>Reward</th><th>Live</th><th>Mean</th><th>SD</th><th>Nonzero</th></tr></thead><tbody id="stats"></tbody></table>
+<p>Each rollout gets three scores. Means and population SD use final scores from saved episodes.</p>
+<details open><summary>Scoring rules</summary>
+<p>Shaped credit per bottle progresses through approach .02, grasp .05, lift .08, over box .12, released inside .30 and settled .40. Both settled earn a .20 bonus.</p>
+<p>Sparse pays 0, .40 or 1 for zero, one or two settled bottles. A settled bottle must be upright inside, touching the box and clear of the robot for 30 consecutive ticks.</p>
+<p>Penalized starts from shaped. Each tip over 60° for 0.3 s costs .10. A base falling more than 5 cm below the table costs .20 instead. Box displacement over 5 cm costs .05 once. Negative scores are allowed.</p></details>
+<a href="layouts.jpg">All layouts</a> &nbsp; <span id="downloads"></span></article></main>
+<h2 style="margin-top:24px">Saved rollouts</h2>
+<section><table><thead><tr><th>Seed</th><th>Settled</th><th>Shaped</th><th>Sparse</th><th>Penalized</th><th>Stop</th><th>Replay</th></tr></thead><tbody id="runs"></tbody></table></section>
+<script>
+const el=id=>document.getElementById(id), fmt=v=>v==null?'—':v.toFixed(3);
+let last=-1;
+async function refresh(){
+ try {
+ const res=await fetch('progress.json',{cache:'no-store'});
+ if(res.status===404)return;
+ const d=await res.json(), n=d.completed;
+ el('network').textContent=Date.now()-Date.parse(res.headers.get('last-modified'))>90000 && d.status!=='Complete'?'No update for over 90 seconds. Check the terminal.':'';
+ el('state').textContent=d.status+(d.seed?' · Seed '+d.seed:'')+(d.seconds?' · '+d.seconds.toFixed(1)+' / 45 s':'');
+ el('sr').textContent=n+' / '+d.total+' saved · SR '+(n?(100*d.sr).toFixed(1)+'%':'pending');
+ el('bar').value=n;
+ if(d.seed||last<0){el('feed').src='live.jpg?t='+Date.now();el('legend').textContent='Top camera  /  Left wrist · Right wrist'}
+ el('stats').innerHTML=['shaped','sparse','penalized'].map(k=>{
+ const s=d.stats[k];return '<tr><td>'+k+'</td><td>'+fmt(d.current?.[k])+'</td><td>'+fmt(s?.mean)+'</td><td>'+fmt(s?.std)+'</td><td>'+(s?.nonzero??'—')+'</td></tr>'}).join('');
+ if(last===n)return;last=n;
+ if(n){
+ const eta=Math.ceil(d.rows.reduce((a,r)=>a+r.wall,0)/n*(d.total-n)/60);
+ el('counts').textContent=d.wins+' successes · '+d.rows.filter(r=>r.settled_bottles===1).length+' with one settled · '+(n<d.total?'~'+eta+' min remaining':'finished');
+ el('downloads').innerHTML='<a href="scores.csv">Scores CSV</a> &nbsp; <a href="config.json">Config</a>';
+ el('runs').replaceChildren();
+ for(const r of [...d.rows].reverse()){
+ const tr=el('runs').insertRow();
+ for(const val of [r.seed,r.settled_bottles,fmt(r.shaped),fmt(r.sparse),fmt(r.penalized),r.stop])tr.insertCell().textContent=val;
+ tr.insertCell().innerHTML='<a target="_blank" href="'+r.seed+'/rollout.mp4">Video</a> · <a href="'+r.seed+'/trace.npz">Trace</a>';
+ }
+ }
+ }catch{el('network').textContent='Reconnecting…'}finally{setTimeout(refresh,1500)}
+}refresh()
+</script></html>

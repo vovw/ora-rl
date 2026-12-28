@@ -1,0 +1,33 @@
+<!DOCTYPE html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Ora · Evaluation replays</title>
+<style>
+body{background:#101418;color:#eef3f5;font:16px/1.5 system-ui;margin:3vh auto;width:min(96%,1150px)}
+a,b{color:#80e6ce}p{color:#bed0de}header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+h1{font-size:23px}button{cursor:pointer;border:1px solid #425464;border-radius:8px;background:#21323f;color:inherit;padding:8px 14px;font:inherit;margin:4px}
+button.selected{border-color:#80e6ce}main{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr))}
+article{border-radius:12px;background:#19232e;padding:12px}video{width:100%;margin-top:10px}
+aside{height:8px;background:#324250;margin:10px 0}aside i{display:block;height:100%;background:#ffa955}
+</style>
+<header><h1>Ora / Same scene, different checkpoints</h1><a href="./">Training dashboard</a></header>
+<nav></nav><p id=caption></p>
+<main></main>
+<p>The orange interval shows the longest uninterrupted run of identical five-action chunks. Each chunk lasts 1/6 of a second.
+Repeated relative commands can still move the robot. The reward includes partial progress and both bottles must settle to count as a success.</p>
+<script>
+const stats=/*STATS*/;
+const nav=document.querySelector('nav'),main=document.querySelector('main');
+document.querySelector('#caption').textContent='The held-out evaluations use greedy decoding. Across '+stats.total+' sampled training attempts, '+stats.long+' repeated the same action chunk for at least five seconds. Training and evaluation also use different scenes and time limits.';
+function show(seed){
+ main.replaceChildren();
+ for(const el of nav.children)el.classList.toggle('selected',+el.dataset.seed===seed);
+ for(const row of stats.rows.filter(x=>x.seed===seed).reverse()){
+ const card=document.createElement('article');
+ card.innerHTML='<header><b>Batch '+row.batch+'</b><span>Reward '+row.reward.toFixed(2)+' · Settled '+row.settled+'/2</span></header><video controls muted playsinline preload="metadata"></video><aside><i></i></aside><header><span>'+row.duration.toFixed(1)+'s repeated from '+row.start.toFixed(1)+'s</span><button>Play from repeat</button></header>';
+ const video=card.querySelector('video');video.src=row.video;
+ card.querySelector('i').style.cssText='margin-left:'+100*row.start/row.seconds+'%;width:'+100*row.duration/row.seconds+'%';
+ card.querySelector('button').onclick=()=>{video.currentTime=Math.max(0,row.start-1);video.play()};
+ main.append(card);
+ }}
+const seeds=[...new Set(stats.rows.map(r=>r.seed))];for(const s of seeds){let button=document.createElement('button');button.textContent='Seed '+s;button.dataset.seed=s;button.onclick=()=>show(s);nav.append(button)}
+show(seeds[0]);
+</script></html>

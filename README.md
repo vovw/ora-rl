@@ -1,3 +1,36 @@
+# Ora RL · Real → Sim → Real
+
+Fine-tune **Ora** with **Group Relative Policy Optimization (GRPO)** on an ABC Sim task or a custom MuJoCo scene. This fork includes the rollout worker, LoRA trainer and six tabletop scenes built around two YAM arms at SRA VJTI.
+
+**[Start training](docs/grpo.md)** · [Browse the scenes](ora_sim/README.md) · [Watch rollouts](https://huggingface.co/spaces/Dimios45/SpongeBench-30) · [Explore the checkpoints](https://huggingface.co/Dimios45/spongerl)
+
+| ABC Sim · Bottles into a bin | Custom MuJoCo · Sponge balls into a box |
+|:---:|:---:|
+| ![Two simulated arms move four bottles into an orange bin at 3× playback](docs/media/ora-abc-bottles.gif) | ![Two simulated YAM arms pick up smiley balls and drop them into a box at 5× playback](docs/media/ora-yam-sponge.gif) |
+| [Train on an ABC task](docs/grpo.md#abc-sim) | [Train on a YAM scene](docs/grpo.md#custom-yam-scene) |
+
+## What you can do
+
+- **Run on-policy RL.** Sample several attempts from the same starting layout with SGLang. GRPO compares their rewards and updates Ora with LoRA.
+- **Build a task around your hardware.** Match the table, objects and camera views in MuJoCo. Randomize the starts and define what earns a reward.
+- **Take the policy back to the robot.** Compare base and fine-tuned Ora on matched simulation layouts before deploying on YAM.
+
+## Real → Sim → Real with SpongeRL
+
+We used one overhead camera and two wrist cameras to recreate our workspace. We trained Ora BF16 in MuJoCo, merged the adapter and served the policy in FP8 on an RTX 4090. Karma connected the policy to the physical arms.
+
+| Real YAM · overhead camera | MuJoCo · reconstructed view |
+|:---:|:---:|
+| ![Four yellow sponge balls around a cardboard box between the real YAM arms](docs/spongebench/yam-overhead.jpg) | ![The same starting layout rendered from the calibrated MuJoCo camera](docs/spongebench/mujoco-overhead.jpg) |
+
+[Reconstruct the workspace](docs/grpo.md#adapt-a-real-workspace) · [SpongeRL training recipe](docs/spongebench/training.md) · [W&B training curves](https://forge.coreweave.com/wandb/gadatirth45-sra/spongerl-public/reports/SpongeRL--VmlldzoxODQ4MjE4OQ==)
+
+## Documentation
+
+[Local smoke test](docs/grpo.md#check-a-scene-locally) · [Modal setup](docs/modal-dev.md) · [Paired evaluation](docs/spongebench/README.md) · [Ora inference and playgrounds](#usage) · [Upstream repository](https://github.com/vovw/ora-rl)
+
+---
+
 # Ora: Real-Time, Long-Context Robot Intelligence
 
 [![Play with Ora on Hugging Face](docs/media/play-with-ora.svg)](https://huggingface.co/spaces/Amazon-FAR/Ora)

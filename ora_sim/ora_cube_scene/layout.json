@@ -1,0 +1,33 @@
+{
+  "edge_mm": 30,
+  "mass_g": 16,
+  "blocks": [
+    {
+      "letter": "T",
+      "color": "blue",
+      "xy": [
+        0.65451,
+        0.14578
+      ],
+      "yaw_deg": 2
+    },
+    {
+      "letter": "F",
+      "color": "green",
+      "xy": [
+        0.65168,
+        -0.01814
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "letter": "A",
+      "color": "red",
+      "xy": [
+        0.63227,
+        -0.19565
+      ],
+      "yaw_deg": -4
+    }
+  ]
+}

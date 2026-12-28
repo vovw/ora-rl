@@ -1,0 +1,35 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SpongeRL · GRPO smoke test</title>
+<style>
+*{box-sizing:border-box}body{background:#0c1418;color:#edf5f7;font:15px/1.5 system-ui;margin:24px auto;max-width:1180px;padding:0 16px;font-variant-numeric:tabular-nums}header,.flex{display:flex;align-items:center;gap:12px;flex-wrap:wrap}h1{margin:0 auto 0 0;font-size:26px}a,#status{color:#73e6bd}section,.cards div{background:#152229;border:1px solid #2c3c43;border-radius:13px;padding:16px}section{margin:14px 0}h2{font-size:17px;margin:0 0 10px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px}b{display:block;font-size:23px}p,small,.cards div{color:#aec2cb}b{color:white}canvas{width:100%;height:190px;display:block}table{border-collapse:collapse;width:100%}td,th{text-align:right;padding:8px;border-bottom:1px solid #304149}td:first-child,th:first-child{text-align:left}section{overflow:auto}th{font-size:13px;color:#aec2cb}#alert{color:#ffbf72}
+</style>
+<header><h1>SpongeRL · GRPO smoke test</h1><a href="/starts/#1">Scene 1</a><a href="metrics.json">Metrics JSON</a></header>
+<p>RunPod A100 PCIe 80 GB · Ora BF16 · LoRA rank 16 · Four parallel attempts · One training scene</p>
+<div class="flex"><strong id="status">Loading…</strong><small id="stamp"></small><span id="alert"></span></div><br>
+<div class="cards" id="cards"></div>
+<section><h2>GPU activity</h2><div class="flex"><span style="color:#73e6bd">Utilization %</span><span style="color:#ffcd76">VRAM GiB</span><small>Each dot sample is about three seconds apart. Dashed line marks the start of GRPO.</small></div><canvas id="plot"></canvas></section>
+<section><h2>Rollouts before the update</h2><table><thead><tr><th>Attempt</th><th>Balls</th><th>Reward</th><th>Advantage</th><th>Simulated</th><th>Wall time</th><th>Policy tokens</th></tr></thead><tbody id="rolls"></tbody></table><p>Attempts ran together. The success rate describes one scene before training. It is not a held-out evaluation.</p></section>
+<section><h2>LoRA update</h2><div class="cards" id="stats"></div><small id="note">The trainer writes these values after the optimizer step and model export.</small></section>
+<script>
+const $=id=>document.getElementById(id),fmt=s=>Math.floor(Math.round(s)/60)+'m '+Math.round(s)%60+'s',cards=o=>Object.entries(o).map(([k,v])=>'<div>'+k+'<b>'+v+'</b></div>').join('');
+function draw(d){
+ const c=$('plot'),w=c.clientWidth,h=190,ctx=c.getContext('2d'),a=d.gpu,t=a[0][0],end=a.at(-1)[0],x=v=>38+(w-51)*(v-t)/(end-t);
+ c.width=w*2;c.height=h*2;ctx.scale(2,2);ctx.font='12px system-ui';ctx.fillStyle='#a9bfc9';
+ for(let v=0;v<=100;v+=25){let y=160-1.42*v;ctx.fillText(v,2,y+4);ctx.fillStyle='#31434c';ctx.fillRect(38,y,w-51,1);ctx.fillStyle='#a9bfc9'}
+ ctx.fillText('Start',38,182);ctx.fillText(fmt(end-t),w-82,182);
+ for(let [k,col] of [[2,'#73e6bd'],[1,'#ffcd76']]){ctx.beginPath();ctx.strokeStyle=col;ctx.lineWidth=1.7;for(let p of a)ctx.lineTo(x(p[0]),160-1.42*p[k]);ctx.stroke()}
+ ctx.setLineDash([4,4]);ctx.strokeStyle='#eee';ctx.beginPath();ctx.moveTo(x(d.update_start),8);ctx.lineTo(x(d.update_start),160);ctx.stroke()
+}
+async function refresh(){
+ try{
+ const d=await (await fetch('metrics.json',{cache:'no-store'})).json(),m=d.metrics,e=d.episodes,u=e.reduce((a,b)=>a+b[0],0)/e.length,sd=Math.sqrt(e.reduce((a,b)=>a+(b[0]-u)**2,0)/e.length),g=d.gpu.at(-1);
+ $('status').textContent=d.status;$('stamp').textContent='Updated '+new Date(d.time*1000).toLocaleString()+' · Refreshes every 15 s';
+ $('alert').textContent=d.status==='GRPO update'&&Date.now()/1000-d.time>55?'Waiting for fresh telemetry':'';
+ $('cards').innerHTML=cards({'Mean reward':u.toFixed(2),'Success':e.filter(r=>r[0]===1).length+' / '+e.length,'Rollouts':fmt(d.rollout),'GRPO phase':fmt(m.grpo_wall_s??d.time-d.update_start),'Peak VRAM':Math.max(...d.gpu.map(p=>p[1]))+' GiB','Last GPU sample':g[2]+'%'});
+ $('rolls').innerHTML=e.map(([r,n,s,k],i)=>'<tr>'+[i+1,r===1?4:Math.round(r*5),r.toFixed(1),((r-u)/(sd+1e-6)).toFixed(3),(n/6).toFixed(1)+'s',fmt(s),k].map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('');
+ $('stats').innerHTML=cards({'Gradient norm':m.grad_norm??'—','KL':m.kl??'—','Clip fraction':m.clip_frac??'—','Active tokens':m.active_tokens??e.reduce((s,r)=>s+r[3],0),'Policy loss':m.policy_loss??'—'});
+ if(d.status==='Finished')$('note').textContent=m.skipped_update?'Optimizer skipped this group.':'One training iteration completed.';
+ draw(d);window.onresize=()=>draw(d);
+ }catch(err){$('alert').textContent='Could not load telemetry. Retrying.'}
+}
+refresh();setInterval(refresh,15000)
+</script></html>

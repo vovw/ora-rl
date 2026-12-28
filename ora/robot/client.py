@@ -36,6 +36,7 @@ class Turn:
     actions: np.ndarray | None  # [horizon, action_dim] model-native; None if the server closed the episode
     reasoning: list[str] = field(default_factory=list)  # reasoning turns that preceded this action
     debug: dict | None = None  # last per-turn debug echo (start(debug=True) on a server that offers it)
+    close_reason: str | None = None
 
 
 class PolicyError(RuntimeError):
@@ -119,6 +120,8 @@ class StreamingPolicyClient:
             last = events[-1]
             if last["type"] == "action_chunk":
                 turn.actions = np.asarray(last["actions"])
+            if last["type"] == "episode_closed":
+                turn.close_reason = last.get("reason") or "episode_closed"
             if last["type"] != "text_done":
                 return turn
             turn.reasoning.append(text)
